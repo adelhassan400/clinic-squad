@@ -476,3 +476,99 @@ test("manual finance records and reports are owner-level only", async () => {
   const ownerDash = await api(A("/dashboard"), { token: owner.token });
   assert.equal(ownerDash.json.monthlyRevenue, 1500);
 });
+
+test("walk-in visits (no appointment) fill a zero amount on collection, never rewrite it", async () => {
+  // Walk-in checked in by the desk without an appointment: unpaid, amount 0.
+  const p = await newPatient("Walk In");
+  const check = await checkIn(secretary.token, p.id, {});
+  assert.equal(check.status, 201, JSON.stringify(check.json));
+  assert.equal(check.json.paymentStatus, "unpaid");
+  assert.equal(Number(check.json.paymentAmount ?? 0), 0, "walk-in without appointment starts at 0");
+  ledger.unpaid += 1;
+
+  // A clinical role still cannot collect, even supplying an amount.
+  const byNurse = await api(A(`/patients/${p.id}`), {
+    method: "PATCH",
+    token: nurse.token,
+    body: { status: "paid", paymentMethod: "cash", paymentAmount: 175 },
+  });
+  assert.equal(byNurse.status, 403);
+
+  // The desk collects: the supplied amount fills the zero recorded amount and
+  // lands in the day's ledger row.
+  const r = await api(A(`/patients/${p.id}`), {
+    method: "PATCH",
+    token: secretary.token,
+    body: { status: "paid", paymentMethod: "cash", paymentAmount: 175 },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.paymentStatus, "paid");
+  assert.equal(Number(r.json.paymentAmount), 175, "zero amount is filled with what was collected");
+  ledger.collected += 175;
+  ledger.paid += 1;
+  ledger.unpaid -= 1;
+  const d = await daily();
+  assertLedger(d);
+  const txn = d.transactions.find((t) => (t.patient_id ?? t.patientId) === p.id);
+  assert.equal(Number(txn.amount), 175, "ledger row carries the collected amount");
+
+  // A recorded amount is never rewritten by a later request (audit).
+  const rewrite = await api(A(`/patients/${p.id}`), {
+    method: "PATCH",
+    token: owner.token,
+    body: { paymentAmount: 999 },
+  });
+  assert.equal(rewrite.status, 200, JSON.stringify(rewrite.json));
+  assert.equal(Number(rewrite.json.paymentAmount), 175, "recorded amount is preserved");
+  assertLedger(await daily());
+});
+
+test("collecting after a waiver records the collected amount", async () => {
+  const p = await newPatient("Waived Then Paid");
+  const check = await checkIn(owner.token, p.id, { cashCollected: false, paymentStatus: "free" });
+  assert.equal(check.status, 201, JSON.stringify(check.json));
+  assert.equal(check.json.paymentStatus, "free");
+  ledger.free += 1;
+
+  const r = await api(A(`/patients/${p.id}`), {
+    method: "PATCH",
+    token: secretary.token,
+    body: { status: "paid", paymentMethod: "instapay", paymentAmount: 150 },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.paymentStatus, "paid");
+  assert.equal(Number(r.json.paymentAmount), 150);
+  ledger.collected += 150;
+  ledger.paid += 1;
+  ledger.free -= 1;
+  assertLedger(await daily());
+});
+
+test("an appointment fee is never overwritten by a checkout amount", async () => {
+  const p = await newPatient("Fee Protected");
+  const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const appt = await api(A("/appointments"), {
+    method: "POST",
+    token: owner.token,
+    body: { patientId: p.id, date, time: "13:00", type: "New Consultation", fee: 300 },
+  });
+  assert.equal(appt.status, 201, JSON.stringify(appt.json));
+  const check = await checkIn(doctor.token, p.id, { appointmentId: appt.json.id });
+  assert.equal(check.status, 201, JSON.stringify(check.json));
+  ledger.unpaid += 1;
+
+  const r = await api(A(`/patients/${p.id}`), {
+    method: "PATCH",
+    token: secretary.token,
+    body: { status: "paid", paymentMethod: "cash", paymentAmount: 999 },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(Number(r.json.paymentAmount), 300, "the appointment fee is kept, not the sent amount");
+  ledger.collected += 300;
+  ledger.paid += 1;
+  ledger.unpaid -= 1;
+  const d = await daily();
+  assertLedger(d);
+  const txn = d.transactions.find((t) => (t.patient_id ?? t.patientId) === p.id);
+  assert.equal(Number(txn.amount), 300, "ledger keeps the appointment fee");
+});
