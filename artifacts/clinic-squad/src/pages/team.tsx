@@ -66,6 +66,9 @@ export default function TeamPage() {
   const invitesQ = useListInvitations(clinicId);
 
   const createMut = useCreateInvitation();
+  // The raw invite link is returned exactly once at creation and never listed
+  // again, so it is kept only in this ephemeral state until dismissed.
+  const [createdInvite, setCreatedInvite] = useState<{ id: string; token: string } | null>(null);
   const revokeMut = useRevokeInvitation();
   const removeMut = useRemoveTeamMember();
 
@@ -96,8 +99,11 @@ export default function TeamPage() {
     createMut.mutate(
       { clinicId, data },
       {
-        onSuccess: () => {
+        onSuccess: (created: any) => {
           toast({ title: t("team.toast.inviteCreated") });
+          if (created?.id && created?.token) {
+            setCreatedInvite({ id: created.id, token: created.token });
+          }
           reset({ email: "", name: "", role: "assistant" });
           qc.invalidateQueries({ queryKey: getListInvitationsQueryKey(clinicId) });
           qc.invalidateQueries({ queryKey: getListTeamMembersQueryKey(clinicId) });
@@ -328,6 +334,38 @@ export default function TeamPage() {
           </form>
         </div>
 
+        {createdInvite && (
+          <div className="rounded-xl border border-primary/40 bg-primary/5 p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium">{t("team.createdLink.title")}</p>
+              <p className="text-xs text-muted-foreground mt-0.5 truncate font-mono">
+                {buildInviteLink(createdInvite.token)}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onCopy(createdInvite.token)}
+                data-testid="button-copy-created-invite"
+              >
+                {copiedToken === createdInvite.token ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 me-1.5" /> {t("team.copied")}
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 me-1.5" /> {t("team.copyLink")}
+                  </>
+                )}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setCreatedInvite(null)}>
+                {t("team.createdLink.dismiss")}
+              </Button>
+            </div>
+          </div>
+        )}
+
         {/* Pending invitations */}
         <div className="rounded-xl border border-border bg-card overflow-hidden">
           <div className="px-5 py-4 border-b border-border flex items-center justify-between">
@@ -345,7 +383,6 @@ export default function TeamPage() {
           ) : (
             <ul className="divide-y divide-border">
               {invites.map((inv) => {
-                const link = buildInviteLink(inv.token);
                 return (
                   <li
                     key={inv.id}
@@ -360,27 +397,12 @@ export default function TeamPage() {
                         </Badge>
                       </div>
                       <p className="text-sm text-muted-foreground mt-0.5 truncate">{inv.email}</p>
-                      <p className="text-xs text-muted-foreground/70 mt-1 truncate font-mono">
-                        {link}
+                      <p className="text-xs text-muted-foreground/70 mt-1">
+                        {(inv as any).status === "verified" ? t("team.status.verified") : t("team.status.pending")}
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => onCopy(inv.token)}
-                        data-testid={`button-copy-${inv.id}`}
-                      >
-                        {copiedToken === inv.token ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 me-1.5" /> {t("team.copied")}
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5 me-1.5" /> {t("team.copyLink")}
-                          </>
-                        )}
-                      </Button>
+
                       <Button
                         variant="ghost"
                         size="sm"
