@@ -10,6 +10,7 @@ import {
 } from "@workspace/db";
 import { randomUUID } from "crypto";
 import { canAccessFinance, canCollectPayment } from "../lib/access-policy.js";
+import { resolveVisitPrice } from "../lib/visit-prices.js";
 
 export interface PatientActor {
   id: string;
@@ -230,6 +231,11 @@ export class PatientService {
         if (appointment.date !== formatEgyptDate())
           throw new Error("Only today's appointments can be checked in");
       }
+      const visitType =
+        data.visitType ??
+        appointment?.type ??
+        patient.visitType ??
+        "New Consultation";
       const doctorId = data.doctorId ?? patient.assignedDoctorId ?? null;
       if (doctorId) {
         const [doctor] = await tx
@@ -298,20 +304,33 @@ export class PatientService {
           : explicitPayment && data.paymentStatus === "free"
             ? "free"
             : "unpaid";
-      const amount = Number(
+      // The visit price comes from the clinic's versioned price list. A visit
+      // with no configured price is marked price_not_configured with a NULL
+      // amount: zero is never recorded as a real price, no zero collection is
+      // created, and checkout stays blocked until management sets a price.
+      // An appointment's explicit fee is the price agreed at booking, so it
+      // wins for scheduled arrivals. Walk-ins resolve from the clinic's
+      // versioned price list. Neither is an invented zero.
+      const appointmentFee =
+        paymentStatus === "unpaid" && appointment?.fee != null
+          ? Number(appointment.fee).toFixed(2)
+          : null;
+      const resolvedPrice =
+        paymentStatus === "unpaid" && appointmentFee == null
+          ? await resolveVisitPrice(clinicId, visitType, doctorId, tx)
+          : null;
+      const priceNotConfigured =
+        paymentStatus === "unpaid" && appointmentFee == null && !resolvedPrice;
+      const finalPaymentStatus = priceNotConfigured ? "price_not_configured" : paymentStatus;
+      const amount =
         paymentStatus === "free"
-          ? 0
+          ? "0.00"
           : cashCollected
-            ? data.collectedAmount
+            ? Number(data.collectedAmount).toFixed(2)
             : prepaid
-              ? (patient.paymentAmount ?? 0)
-              : (appointment?.fee ?? 0),
-      ).toFixed(2);
-      const visitType =
-        data.visitType ??
-        appointment?.type ??
-        patient.visitType ??
-        "New Consultation";
+              ? Number(patient.paymentAmount ?? 0).toFixed(2)
+              : (appointmentFee ??
+                (resolvedPrice ? Number(resolvedPrice.amount).toFixed(2) : null));
       const now = new Date();
       const shiftDate = formatEgyptDate(now);
       const appointmentId = appointment?.id ?? randomUUID();
@@ -328,7 +347,7 @@ export class PatientService {
           activeAppointmentId: appointmentId,
           visitType,
           assignedDoctorId: doctorId,
-          paymentStatus,
+          paymentStatus: finalPaymentStatus,
           paymentAmount: amount,
           paymentMethod,
           paymentReference:
@@ -351,7 +370,7 @@ export class PatientService {
       if (appointment) {
         await tx
           .update(appointmentsTable)
-          .set({ status: "waiting", type: visitType, fee: amount })
+          .set({ status: "waiting", type: visitType, fee: amount, priceId: resolvedPrice?.id ?? null })
           .where(eq(appointmentsTable.id, appointmentId));
       } else {
         await tx
@@ -366,22 +385,25 @@ export class PatientService {
             status: "waiting",
             type: visitType,
             fee: amount,
+            priceId: resolvedPrice?.id ?? null,
           });
       }
-      await tx
-        .insert(cashTransactionsTable)
-        .values({
-          id: randomUUID(),
-          clinicId,
-          patientId: patient.id,
-          doctorId,
-          collectedBy: actor.id,
-          visitType,
-          amount,
-          status: paymentStatus,
-          paymentMethod,
-          shiftDate,
-        });
+      if (!priceNotConfigured) {
+        await tx
+          .insert(cashTransactionsTable)
+          .values({
+            id: randomUUID(),
+            clinicId,
+            patientId: patient.id,
+            doctorId,
+            collectedBy: actor.id,
+            visitType,
+            amount,
+            status: finalPaymentStatus,
+            paymentMethod,
+            shiftDate,
+          });
+      }
       return this.serialize(updated);
     };
     return transaction ? run(transaction) : db.transaction(run);
@@ -476,6 +498,8 @@ export class PatientService {
         status: patientsTable.status,
         paymentStatus: patientsTable.paymentStatus,
         paymentAmount: patientsTable.paymentAmount,
+        assignedDoctorId: patientsTable.assignedDoctorId,
+        visitType: patientsTable.visitType,
       })
       .from(patientsTable)
       .where(
@@ -597,6 +621,21 @@ export class PatientService {
     }
 
     if (updates.status === "paid") {
+      if (currentPatient.paymentStatus === "price_not_configured") {
+        // No configured price and no recorded amount: only an explicit amount
+        // collected now can settle the visit. Marking paid without one stays
+        // blocked so no zero is ever recorded as a real price.
+        if (
+          typeof updates.paymentAmount !== "number" ||
+          !Number.isFinite(updates.paymentAmount) ||
+          updates.paymentAmount < 0
+        ) {
+          throw new Error(
+            "No price is configured for this visit yet; collect an explicit amount or have clinic management set a visit price first",
+          );
+        }
+        dbUpdates.paymentAmount = Number(updates.paymentAmount).toFixed(2);
+      }
       dbUpdates.paymentStatus = "paid";
       dbUpdates.paymentReceivedAt = new Date();
       if (fillingZeroAmount) {
@@ -644,6 +683,28 @@ export class PatientService {
                   : {}),
               })
               .where(eq(cashTransactionsTable.id, txn.id));
+          } else {
+            // No open row exists for this visit: check-in never auto-creates
+            // one for an unpriced visit, so the collection being marked now
+            // is recorded here. Zero amounts never create a row: zero is not
+            // a real collection.
+            const collected = Number(
+              dbUpdates.paymentAmount ?? currentPatient.paymentAmount ?? 0,
+            );
+            if (collected > 0) {
+              await tx.insert(cashTransactionsTable).values({
+                id: randomUUID(),
+                clinicId,
+                patientId,
+                doctorId: currentPatient.assignedDoctorId ?? null,
+                collectedBy: actor?.id ?? null,
+                visitType: currentPatient.visitType ?? "New Consultation",
+                amount: collected.toFixed(2),
+                status: "paid",
+                paymentMethod: updates.paymentMethod ?? "cash",
+                shiftDate: dbUpdates.paymentShiftDate ?? formatEgyptDate(),
+              });
+            }
           }
         }
         // Owner-level voiding or waiving moves the day's paid transaction the
