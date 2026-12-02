@@ -13,8 +13,6 @@ export type InvitationRole =
   (typeof InvitationRole)[keyof typeof InvitationRole];
 
 export const InvitationRole = {
-  doctor: "doctor",
-  assistant: "assistant",
   secretary: "secretary",
   nurse: "nurse",
 } as const;
@@ -46,8 +44,6 @@ export type InvitationPublicRole =
   (typeof InvitationPublicRole)[keyof typeof InvitationPublicRole];
 
 export const InvitationPublicRole = {
-  doctor: "doctor",
-  assistant: "assistant",
   secretary: "secretary",
   nurse: "nurse",
 } as const;
@@ -64,8 +60,6 @@ export type CreateInvitationBodyRole =
   (typeof CreateInvitationBodyRole)[keyof typeof CreateInvitationBodyRole];
 
 export const CreateInvitationBodyRole = {
-  doctor: "doctor",
-  assistant: "assistant",
   secretary: "secretary",
   nurse: "nurse",
 } as const;
@@ -89,8 +83,6 @@ export type TeamMemberRole =
 
 export const TeamMemberRole = {
   admin: "admin",
-  doctor: "doctor",
-  assistant: "assistant",
   secretary: "secretary",
   nurse: "nurse",
 } as const;
@@ -140,8 +132,6 @@ export type UserRole = (typeof UserRole)[keyof typeof UserRole];
 
 export const UserRole = {
   admin: "admin",
-  doctor: "doctor",
-  assistant: "assistant",
   secretary: "secretary",
   nurse: "nurse",
   superadmin: "superadmin",
@@ -166,7 +156,6 @@ export const ClinicStatus = {
   pending_approval: "pending_approval",
   active: "active",
   blocked: "blocked",
-  deactivated: "deactivated",
   deleted: "deleted",
 } as const;
 
@@ -405,9 +394,17 @@ export const CreateSubscriptionBodyPlanType = {
   premium: "premium",
 } as const;
 
+export type CreateSubscriptionBodyBillingPeriod =
+  (typeof CreateSubscriptionBodyBillingPeriod)[keyof typeof CreateSubscriptionBodyBillingPeriod];
+
+export const CreateSubscriptionBodyBillingPeriod = {
+  monthly: "monthly",
+  annual: "annual",
+} as const;
+
 export interface CreateSubscriptionBody {
   planType: CreateSubscriptionBodyPlanType;
-  billingPeriod?: "monthly" | "annual";
+  billingPeriod?: CreateSubscriptionBodyBillingPeriod;
   /** Requested access duration in months */
   durationMonths?: string;
   /** Amount paid in the configured currency */
@@ -435,10 +432,19 @@ export type PatientStatus = (typeof PatientStatus)[keyof typeof PatientStatus];
 
 export const PatientStatus = {
   registered: "registered",
-  paid: "paid",
   waiting: "waiting",
   "in-progress": "in-progress",
   completed: "completed",
+} as const;
+
+export type PatientPaymentStatus =
+  (typeof PatientPaymentStatus)[keyof typeof PatientPaymentStatus];
+
+export const PatientPaymentStatus = {
+  paid: "paid",
+  unpaid: "unpaid",
+  free: "free",
+  price_not_configured: "price_not_configured",
 } as const;
 
 export interface Patient {
@@ -456,14 +462,10 @@ export interface Patient {
   notes?: string | null;
   visitType?: PatientVisitType;
   status: PatientStatus;
-  assignedDoctorId?: string | null;
-  paymentStatus?: "paid" | "free" | "unpaid" | null;
-  paymentAmount?: number | null;
-  paymentMethod?: "cash" | "vodafone_cash" | "instapay" | "card" | "other" | null;
-  paymentReference?: string | null;
-  paymentCollectedBy?: string | null;
-  paymentShiftDate?: string | null;
-  paymentReceivedAt?: string | null;
+  paymentStatus?: PatientPaymentStatus;
+  /** Decimal string; NULL when no price is configured (never an invented zero). */
+  paymentAmount?: string | null;
+  paymentMethod?: string | null;
   diagnosis?: string | null;
   clinicalNotes?: string | null;
   chronicConditions?: string | null;
@@ -485,7 +487,6 @@ export interface CreatePatientBody {
   bloodType?: string | null;
   allergies?: string | null;
   notes?: string | null;
-  visitType?: PatientVisitType;
 }
 
 export type UpdatePatientBodyVisitType =
@@ -509,6 +510,17 @@ export const UpdatePatientBodyStatus = {
   completed: "completed",
 } as const;
 
+export type UpdatePatientBodyPaymentMethod =
+  (typeof UpdatePatientBodyPaymentMethod)[keyof typeof UpdatePatientBodyPaymentMethod];
+
+export const UpdatePatientBodyPaymentMethod = {
+  cash: "cash",
+  vodafone_cash: "vodafone_cash",
+  instapay: "instapay",
+  card: "card",
+  other: "other",
+} as const;
+
 /**
  * Partial update — any subset of mutable patient fields.
  */
@@ -526,7 +538,8 @@ export interface UpdatePatientBody {
   notes?: string | null;
   visitType?: UpdatePatientBodyVisitType;
   status?: UpdatePatientBodyStatus;
-  paymentMethod?: "cash" | "vodafone_cash" | "instapay" | "card" | "other";
+  paymentMethod?: UpdatePatientBodyPaymentMethod;
+  /** @maxLength 120 */
   paymentReference?: string | null;
   /**
    * Collected amount, only honored when marking a zero-amount visit paid (walk-in fill); never rewrites a recorded amount.
@@ -598,6 +611,8 @@ export interface Appointment {
   type: string;
   notes?: string | null;
   fee?: number | null;
+  /** The clinic_visit_prices row the fee was resolved from at check-in; NULL when no price was configured. */
+  priceId?: string | null;
   createdAt: string;
 }
 
@@ -627,6 +642,38 @@ export interface UpdateAppointmentBody {
   time?: string;
   notes?: string | null;
   fee?: number | null;
+}
+
+export interface ClinicVisitPrice {
+  id: string;
+  clinicId: string;
+  visitType: string;
+  /** NULL means the clinic-wide price for that visit type. */
+  doctorId?: string | null;
+  /** Decimal string, e.g. "250.00". */
+  amount: string;
+  currency: string;
+  effectiveFrom: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface CreatePriceBody {
+  visitType: string;
+  doctorId?: string | null;
+  /** @minimum 0 */
+  amount: number;
+  /**
+   * @minLength 3
+   * @maxLength 3
+   */
+  currency?: string;
+  effectiveFrom?: string;
+}
+
+export interface ResolvePriceResponse {
+  configured: boolean;
+  price: ClinicVisitPrice | null;
 }
 
 export interface AppointmentList {
@@ -764,6 +811,11 @@ export const ListAppointmentsStatus = {
   cancelled: "cancelled",
   no_show: "no_show",
 } as const;
+
+export type ResolvePriceParams = {
+  visitType: string;
+  doctorId?: string;
+};
 
 export type ListFinancesParams = {
   type?: ListFinancesType;
