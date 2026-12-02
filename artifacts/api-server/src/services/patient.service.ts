@@ -1,13 +1,34 @@
-import { eq, and, or, ilike, count, sql, SQL, inArray } from "drizzle-orm";
+import { eq, and, or, ilike, count, sql, SQL, inArray, desc } from "drizzle-orm";
 import {
   db,
   patientsTable,
   appointmentsTable,
   cashTransactionsTable,
+  clinicsTable,
   usersTable,
   Patient,
 } from "@workspace/db";
 import { randomUUID } from "crypto";
+import { canAccessFinance, canCollectPayment } from "../lib/access-policy.js";
+
+export interface PatientActor {
+  id: string;
+  role: string;
+  /** Founding owner of the clinic; resolved inside the service when omitted. */
+  isFounder?: boolean;
+}
+
+// Payment fields a PATCH may carry. Writing any of them, or setting
+// status "paid", is recording money and gated by the financial matrix.
+const PAYMENT_WRITE_FIELDS = [
+  "paymentStatus",
+  "paymentAmount",
+  "paymentMethod",
+  "paymentReference",
+  "paymentCollectedBy",
+  "paymentShiftDate",
+  "paymentReceivedAt",
+];
 
 function formatEgyptDate(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -131,12 +152,26 @@ export class PatientService {
   }
 
   /** One transaction for every arrival, including scheduled and legacy check-ins. */
+  /** Founding owner of the clinic gets owner-level financial rights. */
+  private static async resolveFounder(clinicId: string, actor: PatientActor): Promise<boolean> {
+    if (actor.isFounder !== undefined) return actor.isFounder;
+    const [clinic] = await db
+      .select({ ownerId: clinicsTable.ownerId })
+      .from(clinicsTable)
+      .where(eq(clinicsTable.id, clinicId))
+      .limit(1);
+    return clinic?.ownerId === actor.id;
+  }
+
   static async registerAndQueuePatient(
     clinicId: string,
-    actor: { id: string; role: string },
+    actor: PatientActor,
     data: any,
     transaction?: any,
   ): Promise<any> {
+    const isFounder = await this.resolveFounder(clinicId, actor);
+    const desk = canCollectPayment(actor.role) || isFounder;
+    const ownerLevel = canAccessFinance(actor.role) || isFounder;
     const run = async (tx: any) => {
       // Serialize patient-code allocation as well as repeated arrivals in this clinic.
       await tx.execute(
@@ -211,16 +246,37 @@ export class PatientService {
           .limit(1);
         if (!doctor) throw new Error("Invalid assigned doctor");
       }
+      // Recording collected cash is desk work. Non-desk roles (doctor, nurse,
+      // assistant) can still queue arrivals, but the visit is always unpaid
+      // and the desk collects at checkout.
+      let forcedUnpaid = false;
+      if (data.cashCollected === true && !desk) {
+        data = {
+          ...data,
+          cashCollected: false,
+          collectedAmount: undefined,
+          paymentStatus: undefined,
+          paymentMethod: undefined,
+          paymentReference: undefined,
+        };
+        forcedUnpaid = true;
+      }
       const explicitPayment = data.cashCollected !== undefined;
       const cashCollected = data.cashCollected === true;
-      if (
-        explicitPayment &&
-        !cashCollected &&
-        !["admin", "doctor", "superadmin"].includes(actor.role)
-      ) {
-        throw new Error(
-          "Only a reception supervisor or administrator can register an unpaid visit",
-        );
+      if (explicitPayment && !cashCollected && !forcedUnpaid) {
+        if (data.paymentStatus === "free") {
+          // Waiving payment is an owner-level financial decision.
+          if (!ownerLevel) {
+            throw new Error("Only clinic management can waive payment for a visit");
+          }
+        } else if (
+          !["admin", "manager", "doctor", "superadmin"].includes(actor.role) &&
+          !isFounder
+        ) {
+          throw new Error(
+            "Only a reception supervisor or administrator can register an unpaid visit",
+          );
+        }
       }
       if (
         cashCollected &&
@@ -406,7 +462,7 @@ export class PatientService {
     clinicId: string,
     patientId: string,
     updates: any,
-    actor?: { id: string; role: string },
+    actor?: PatientActor,
   ) {
     if (updates.status === "waiting") {
       if (!actor) throw new Error("Check-in requires an authenticated actor");
@@ -430,6 +486,47 @@ export class PatientService {
       .limit(1);
 
     if (!currentPatient) throw new Error("Patient not found");
+
+    // Financial enforcement (service level, mirrors FINANCIAL_RBAC.md):
+    // recording money is desk work; voiding, waiving or editing a recorded
+    // payment is owner-level. The founding owner counts as both.
+    const touchesPayment =
+      updates.status === "paid" ||
+      PAYMENT_WRITE_FIELDS.some((field) => updates[field] !== undefined);
+    if (touchesPayment) {
+      if (!actor) throw new Error("Payment updates require an authenticated actor");
+      const isFounder = await this.resolveFounder(clinicId, actor);
+      const desk = canCollectPayment(actor.role) || isFounder;
+      const ownerLevel = canAccessFinance(actor.role) || isFounder;
+      if (!desk) {
+        throw new Error("Only reception or clinic management can record payments");
+      }
+      const voiding =
+        currentPatient.paymentStatus === "paid" &&
+        (updates.paymentStatus === "unpaid" || updates.paymentStatus === "free");
+      const waiving =
+        updates.paymentStatus === "free" && currentPatient.paymentStatus !== "free";
+      const editingRecordedPayment =
+        currentPatient.paymentStatus === "paid" &&
+        updates.status !== "paid" &&
+        (updates.paymentAmount !== undefined ||
+          updates.paymentMethod !== undefined ||
+          updates.paymentReceivedAt !== undefined ||
+          updates.paymentShiftDate !== undefined);
+      if ((voiding || waiving || editingRecordedPayment) && !ownerLevel) {
+        throw new Error("Only clinic management can void or edit recorded payments");
+      }
+      // One payment per visit: re-marking a paid visit paid is rejected so a
+      // double tap or repeated request can never record the money twice.
+      if (
+        updates.status === "paid" &&
+        currentPatient.status === "paid" &&
+        currentPatient.paymentStatus === "paid"
+      ) {
+        throw new Error("Patient is already marked paid");
+      }
+    }
+
     // Queue registration no longer requires prepayment. Legacy check-in paths remain
     // available and are marked unpaid unless an existing payment state is preserved.
     if (
@@ -503,6 +600,65 @@ export class PatientService {
               eq(patientsTable.clinicId, clinicId),
             ),
           );
+        // Keep the ledger in step: marking the visit paid at checkout marks
+        // the day's cash transaction paid too, so daily totals count it.
+        if (updates.status === "paid") {
+          const shiftDate = dbUpdates.paymentShiftDate ?? formatEgyptDate();
+          const [txn] = await tx
+            .select()
+            .from(cashTransactionsTable)
+            .where(
+              and(
+                eq(cashTransactionsTable.clinicId, clinicId),
+                eq(cashTransactionsTable.patientId, patientId),
+                eq(cashTransactionsTable.shiftDate, shiftDate),
+                inArray(cashTransactionsTable.status, ["unpaid", "free"]),
+              ),
+            )
+            .orderBy(desc(cashTransactionsTable.createdAt))
+            .limit(1)
+            .for("update");
+          if (txn) {
+            await tx
+              .update(cashTransactionsTable)
+              .set({
+                status: "paid",
+                paymentMethod: updates.paymentMethod ?? txn.paymentMethod ?? "cash",
+                ...(updates.paymentAmount !== undefined && updates.paymentAmount !== null
+                  ? { amount: Number(updates.paymentAmount).toFixed(2) }
+                  : {}),
+              })
+              .where(eq(cashTransactionsTable.id, txn.id));
+          }
+        }
+        // Owner-level voiding or waiving moves the day's paid transaction the
+        // same way, so the ledger never keeps money the visit no longer has.
+        if (
+          (updates.paymentStatus === "unpaid" || updates.paymentStatus === "free") &&
+          currentPatient.paymentStatus === "paid"
+        ) {
+          const shiftDate = dbUpdates.paymentShiftDate ?? formatEgyptDate();
+          const [txn] = await tx
+            .select()
+            .from(cashTransactionsTable)
+            .where(
+              and(
+                eq(cashTransactionsTable.clinicId, clinicId),
+                eq(cashTransactionsTable.patientId, patientId),
+                eq(cashTransactionsTable.shiftDate, shiftDate),
+                eq(cashTransactionsTable.status, "paid"),
+              ),
+            )
+            .orderBy(desc(cashTransactionsTable.createdAt))
+            .limit(1)
+            .for("update");
+          if (txn) {
+            await tx
+              .update(cashTransactionsTable)
+              .set({ status: updates.paymentStatus, paymentMethod: null })
+              .where(eq(cashTransactionsTable.id, txn.id));
+          }
+        }
         if (["in-progress", "completed"].includes(updates.status)) {
           const [p] = await tx
             .select()
@@ -560,4 +716,4 @@ export class PatientService {
       updatedAt: p.updatedAt.toISOString(),
     };
   }
-             }
+}

@@ -98,6 +98,8 @@ before(async () => {
   }
   owner = await registerClinic("queue");
   clinic = sql(`select clinic_id from users where id='${owner.userId}'`);
+  // New clinics start pending_approval; activate directly for the test run.
+  sql(`update clinics set status='active' where id='${clinic}'`);
 });
 
 after(() => {
@@ -286,7 +288,7 @@ test("doctor queue is enforced server-side and assistant queue hides clinical fi
     [assistant, "assistant"],
   ])
     sql(
-      `insert into users(id,email,password_hash,name,role,clinic_id) values('${id}','${id}@example.com','unused','Test','${role}','${clinic}')`,
+      `insert into users(id,email,password_hash,name,role,clinic_id,is_blocked,email_verified_at) values('${id}','${id}@example.com','unused','Test','${role}','${clinic}',false,now())`,
     );
   const p = await create("Other doctor");
   await api(endpoint("/register-and-queue"), {
