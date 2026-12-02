@@ -31,6 +31,8 @@ type PaymentPatient = {
   phone: string;
   visitType?: string | null;
   status: string;
+  paymentStatus?: string | null;
+  paymentAmount?: string | null;
 };
 
 export default function CheckoutPage() {
@@ -63,18 +65,35 @@ export default function CheckoutPage() {
     return sum + (typeof price === "number" ? price : 0);
   }, 0);
 
+  const [collectedAmount, setCollectedAmount] = useState("");
   const openPaymentDialog = (patient: PaymentPatient) => {
     setPaymentPatient(patient);
     setPaymentMethod("cash");
     setPaymentReference("");
+    setCollectedAmount(patient.paymentAmount ?? "");
   };
 
   const handleMarkPaid = () => {
     if (!paymentPatient) return;
     const patient = paymentPatient;
     const reference = paymentReference.trim();
+    const priceNotConfigured = patient.paymentStatus === "price_not_configured";
     const price = prices[patient.visitType as VisitType];
-    const amount = typeof price === "number" ? price : null;
+    // A visit with no configured price can only be settled with the explicit
+    // amount the desk collects here; the backend blocks amount-less payment.
+    const amount = priceNotConfigured
+      ? (collectedAmount.trim() !== "" && Number.isFinite(Number(collectedAmount)) && Number(collectedAmount) >= 0
+          ? Number(collectedAmount)
+          : null)
+      : patient.paymentAmount != null
+        ? Number(patient.paymentAmount)
+        : typeof price === "number"
+          ? price
+          : null;
+    if (priceNotConfigured && amount === null) {
+      toast({ title: t("checkout.priceNotConfigured"), variant: "destructive" });
+      return;
+    }
     const receivedAt = new Date().toISOString();
 
     patchPatient.mutate(
@@ -268,8 +287,14 @@ export default function CheckoutPage() {
             <div className="space-y-4">
               <div className="rounded-lg border border-primary/20 bg-primary/5 px-4 py-3 text-sm">
                 <p className="font-medium">{t("checkout.paymentDialog.desc")}</p>
-                <p className="mt-1 text-muted-foreground">{paymentPatient && typeof prices[paymentPatient.visitType as VisitType] === "number" ? formatCurrency(prices[paymentPatient.visitType as VisitType] as number) : t("checkout.setInSettings")}</p>
+                <p className="mt-1 text-muted-foreground">{paymentPatient?.paymentStatus === "price_not_configured" ? t("checkout.priceNotConfigured") : paymentPatient && paymentPatient.paymentAmount != null ? formatCurrency(Number(paymentPatient.paymentAmount)) : paymentPatient && typeof prices[paymentPatient.visitType as VisitType] === "number" ? formatCurrency(prices[paymentPatient.visitType as VisitType] as number) : t("checkout.setInSettings")}</p>
               </div>
+              {paymentPatient?.paymentStatus === "price_not_configured" && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="collected-amount">{t("checkout.amount")}</Label>
+                  <Input id="collected-amount" type="number" min="0" step="0.01" value={collectedAmount} onChange={(event) => setCollectedAmount(event.target.value)} data-testid="input-collected-amount" />
+                </div>
+              )}
               <div className="space-y-1.5">
                 <Label>{t("checkout.paymentMethod")}</Label>
                 <Select value={paymentMethod} onValueChange={(value) => setPaymentMethod(value as PaymentMethod)}>
