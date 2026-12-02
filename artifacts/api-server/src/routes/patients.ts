@@ -139,7 +139,8 @@ router.post("/register-and-queue", async (req: any, res) => {
   } catch (error: any) {
     if (
       error.message ===
-      "Only a reception supervisor or administrator can register an unpaid visit"
+        "Only a reception supervisor or administrator can register an unpaid visit" ||
+      error.message === "Only clinic management can waive payment for a visit"
     ) {
       return res.status(403).json({ error: error.message });
     }
@@ -274,6 +275,15 @@ router.patch("/:patientId", async (req: any, res) => {
         "A payment method is required before marking a patient paid"
     ) {
       return res.status(400).json({ error: error.message });
+    }
+    if (
+      error.message === "Only reception or clinic management can record payments" ||
+      error.message === "Only clinic management can void or edit recorded payments"
+    ) {
+      return res.status(403).json({ error: error.message });
+    }
+    if (error.message === "Patient is already marked paid") {
+      return res.status(409).json({ error: error.message });
     }
     return res.status(500).json({ error: error.message });
   }
