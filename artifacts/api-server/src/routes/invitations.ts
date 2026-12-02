@@ -1,10 +1,10 @@
 import { Router } from "express";
 import type { Request } from "express";
-import { and, eq, gt, gte } from "drizzle-orm";
+import { and, eq, gt, gte, or } from "drizzle-orm";
 import { db, invitationsTable, clinicsTable, usersTable, authEventsTable } from "@workspace/db";
 import { AcceptInvitationBody } from "@workspace/api-zod";
 import { randomUUID } from "crypto";
-import { generateToken, hashPassword } from "../lib/auth-security.js";
+import { generateToken, hashPassword, hashToken } from "../lib/auth-security.js";
 
 const router = Router();
 
@@ -42,14 +42,31 @@ async function tooManyAttempts(req: Request): Promise<boolean> {
   }
   return false;
 }
+// Resolve an invite link to its row. New invitations store only a SHA-256 hash;
+// legacy rows (created before hashing) still match on their plaintext token
+// until they expire. Expired rows are intentionally not matched here.
+async function findByToken(token: string) {
+  const hashed = hashToken(token);
+  return (
+    await db
+      .select()
+      .from(invitationsTable)
+      .where(or(eq(invitationsTable.tokenHash, hashed), eq(invitationsTable.token, token)))
+      .limit(1)
+  )[0];
+}
 
 router.get("/:token", async (req, res) => {
   if (await tooManyAttempts(req)) return res.status(429).json({ error: "Too many attempts. Try again later." });
   const { token } = req.params;
-  const inv = (
-    await db.select().from(invitationsTable).where(eq(invitationsTable.token, token)).limit(1)
-  )[0];
-  if (!inv || !isUsable(inv.status, inv.expiresAt) || !INVITABLE_ROLES.includes(inv.role)) {
+  const inv = await findByToken(token);
+  if (!inv || inv.expiresAt.getTime() <= Date.now() || !INVITABLE_ROLES.includes(inv.role)) {
+    return res.status(404).json({ error: "Invalid or expired invitation" });
+  }
+  // "pending" means the invited email is not confirmed yet: the owner shared
+  // the link, and the invitee must complete the superadmin-delivered
+  // verification step before this link can be accepted.
+  if (inv.status !== "pending" && inv.status !== "verified") {
     return res.status(404).json({ error: "Invalid or expired invitation" });
   }
   const clinic = (
@@ -61,6 +78,7 @@ router.get("/:token", async (req, res) => {
     name: inv.name,
     role: inv.role,
     clinicName: clinic?.name ?? "",
+    status: inv.status,
     expiresAt: inv.expiresAt.toISOString(),
   });
 });
@@ -73,10 +91,19 @@ router.post("/:token/accept", async (req, res) => {
     return res.status(400).json({ error: "Invalid input", details: parsed.error.issues });
   }
 
-  const inv = (
-    await db.select().from(invitationsTable).where(eq(invitationsTable.token, token)).limit(1)
-  )[0];
-  if (!inv || !isUsable(inv.status, inv.expiresAt) || !INVITABLE_ROLES.includes(inv.role)) {
+  const inv = await findByToken(token);
+  if (!inv || inv.expiresAt.getTime() <= Date.now() || !INVITABLE_ROLES.includes(inv.role)) {
+    return res.status(404).json({ error: "Invalid or expired invitation" });
+  }
+  // Email ownership must be confirmed first: a pending invitation cannot be
+  // accepted until the verification step flips it to "verified".
+  if (inv.status === "pending") {
+    return res.status(403).json({
+      error: "This invitation is waiting for email verification. Ask the clinic to provide the verification link first.",
+      code: "INVITATION_EMAIL_NOT_VERIFIED",
+    });
+  }
+  if (inv.status !== "verified") {
     return res.status(404).json({ error: "Invalid or expired invitation" });
   }
 
@@ -96,7 +123,7 @@ router.post("/:token/accept", async (req, res) => {
   const claimed = await db
     .update(invitationsTable)
     .set({ status: "accepted", acceptedAt: new Date() })
-    .where(and(eq(invitationsTable.id, inv.id), eq(invitationsTable.status, "pending"), gt(invitationsTable.expiresAt, new Date())))
+    .where(and(eq(invitationsTable.id, inv.id), eq(invitationsTable.status, "verified"), gt(invitationsTable.expiresAt, new Date())))
     .returning({ id: invitationsTable.id });
   if (claimed.length === 0) {
     return res.status(404).json({ error: "Invalid or expired invitation" });
@@ -106,8 +133,8 @@ router.post("/:token/accept", async (req, res) => {
   const finalName = parsed.data.name?.trim() || inv.name;
   const now = new Date();
   try {
-    // email_verified_at is set only because the sign-in gate requires it. The address was typed by the clinic owner
-    // and was not confirmed by email; the auth event below records that the account came from an invitation link.
+    // email_verified_at is set because acceptance is only possible after the
+    // invited email completed the verification step (status "verified").
     await db.insert(usersTable).values({
       id: userId,
       email: inv.email,
@@ -122,7 +149,7 @@ router.post("/:token/accept", async (req, res) => {
     // Release the claim so the owner's link is not burned by a failed account creation.
     await db
       .update(invitationsTable)
-      .set({ status: "pending", acceptedAt: null })
+      .set({ status: "verified", acceptedAt: null })
       .where(and(eq(invitationsTable.id, inv.id), eq(invitationsTable.status, "accepted")));
     return res.status(409).json({ error: "Email already in use" });
   }
