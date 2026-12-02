@@ -117,6 +117,10 @@ before(async () => {
   }
 
   owner = await registerClinic("owner-a"); // physician founder: role "doctor", owner-level via owner_id
+  // Versioned prices make walk-in check-ins resolvable (no zero invention).
+  sql(`insert into clinic_visit_prices(id,clinic_id,visit_type,doctor_id,amount,currency,effective_from,created_by) values
+    ('${owner.clinicId}-fr-1','${owner.clinicId}','New Consultation',null,'300.00','EGP',now(),'${owner.userId}'),
+    ('${owner.clinicId}-fr-2','${owner.clinicId}','Follow-up',null,'80.00','EGP',now(),'${owner.userId}') on conflict do nothing`);
   other = await registerClinic("owner-b"); // second tenant
   secretary = addStaff(owner.clinicId, "secretary");
   nurse = addStaff(owner.clinicId, "nurse");
@@ -477,14 +481,21 @@ test("manual finance records and reports are owner-level only", async () => {
   assert.equal(ownerDash.json.monthlyRevenue, 1500);
 });
 
-test("walk-in visits (no appointment) fill a zero amount on collection, never rewrite it", async () => {
-  // Walk-in checked in by the desk without an appointment: unpaid, amount 0.
+test("a visit with no configured price is price_not_configured until collected, never rewritten", async () => {
+  // A walk-in whose visit type has no price in the list: no amount is
+  // invented, no zero collection is recorded, checkout without an amount
+  // stays blocked.
   const p = await newPatient("Walk In");
-  const check = await checkIn(secretary.token, p.id, {});
+  const check = await checkIn(secretary.token, p.id, { visitType: "Emergency" });
   assert.equal(check.status, 201, JSON.stringify(check.json));
-  assert.equal(check.json.paymentStatus, "unpaid");
-  assert.equal(Number(check.json.paymentAmount ?? 0), 0, "walk-in without appointment starts at 0");
-  ledger.unpaid += 1;
+  assert.equal(check.json.paymentStatus, "price_not_configured");
+  assert.equal(check.json.paymentAmount, null, "no zero is recorded as a real price");
+  let d = await daily();
+  assert.equal(
+    d.transactions.filter((t) => (t.patient_id ?? t.patientId) === p.id).length,
+    0,
+    "no ledger row is auto-created",
+  );
 
   // A clinical role still cannot collect, even supplying an amount.
   const byNurse = await api(A(`/patients/${p.id}`), {
@@ -494,8 +505,16 @@ test("walk-in visits (no appointment) fill a zero amount on collection, never re
   });
   assert.equal(byNurse.status, 403);
 
-  // The desk collects: the supplied amount fills the zero recorded amount and
-  // lands in the day's ledger row.
+  // Marking paid with no amount stays blocked while nothing is configured.
+  const blockedPay = await api(A(`/patients/${p.id}`), {
+    method: "PATCH",
+    token: secretary.token,
+    body: { status: "paid", paymentMethod: "cash" },
+  });
+  assert.notEqual(blockedPay.status, 200, "paid with no amount anywhere is refused");
+
+  // The desk settles the visit with an explicit collected amount; the real
+  // collection is recorded as a paid row.
   const r = await api(A(`/patients/${p.id}`), {
     method: "PATCH",
     token: secretary.token,
@@ -503,14 +522,14 @@ test("walk-in visits (no appointment) fill a zero amount on collection, never re
   });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.equal(r.json.paymentStatus, "paid");
-  assert.equal(Number(r.json.paymentAmount), 175, "zero amount is filled with what was collected");
+  assert.equal(Number(r.json.paymentAmount), 175, "collected amount settles the visit");
   ledger.collected += 175;
   ledger.paid += 1;
-  ledger.unpaid -= 1;
-  const d = await daily();
+  d = await daily();
   assertLedger(d);
   const txn = d.transactions.find((t) => (t.patient_id ?? t.patientId) === p.id);
   assert.equal(Number(txn.amount), 175, "ledger row carries the collected amount");
+  assert.equal(txn.status, "paid");
 
   // A recorded amount is never rewritten by a later request (audit).
   const rewrite = await api(A(`/patients/${p.id}`), {
