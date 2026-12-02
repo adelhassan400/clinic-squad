@@ -528,6 +528,11 @@ export interface UpdatePatientBody {
   status?: UpdatePatientBodyStatus;
   paymentMethod?: "cash" | "vodafone_cash" | "instapay" | "card" | "other";
   paymentReference?: string | null;
+  /**
+   * Collected amount, only honored when marking a zero-amount visit paid (walk-in fill); never rewrites a recorded amount.
+   * @minimum 0
+   */
+  paymentAmount?: number;
   diagnosis?: string | null;
   clinicalNotes?: string | null;
   chronicConditions?: string | null;

@@ -475,6 +475,7 @@ export class PatientService {
       .select({
         status: patientsTable.status,
         paymentStatus: patientsTable.paymentStatus,
+        paymentAmount: patientsTable.paymentAmount,
       })
       .from(patientsTable)
       .where(
@@ -550,6 +551,18 @@ export class PatientService {
 
     const dbUpdates: Record<string, any> = {};
 
+    // Walk-in fix: a visit checked in without an appointment records amount 0.
+    // When the desk marks it paid it may supply the collected amount, which
+    // fills a zero recorded amount. A non-zero recorded amount is NEVER
+    // rewritten here, so historical payments stay untouched for audit.
+    const recordedAmount = Number(currentPatient.paymentAmount ?? 0);
+    const fillingZeroAmount =
+      updates.status === "paid" &&
+      recordedAmount === 0 &&
+      typeof updates.paymentAmount === "number" &&
+      Number.isFinite(updates.paymentAmount) &&
+      updates.paymentAmount >= 0;
+
     // Explicitly handle fields that might be null/undefined
     const fields = [
       "name",
@@ -563,7 +576,6 @@ export class PatientService {
       "status",
       "assignedDoctorId",
       "paymentStatus",
-      "paymentAmount",
       "paymentMethod",
       "paymentReference",
       "paymentCollectedBy",
@@ -587,6 +599,9 @@ export class PatientService {
     if (updates.status === "paid") {
       dbUpdates.paymentStatus = "paid";
       dbUpdates.paymentReceivedAt = new Date();
+      if (fillingZeroAmount) {
+        dbUpdates.paymentAmount = Number(updates.paymentAmount).toFixed(2);
+      }
     }
 
     if (Object.keys(dbUpdates).length > 0) {
@@ -624,7 +639,7 @@ export class PatientService {
               .set({
                 status: "paid",
                 paymentMethod: updates.paymentMethod ?? txn.paymentMethod ?? "cash",
-                ...(updates.paymentAmount !== undefined && updates.paymentAmount !== null
+                ...(fillingZeroAmount && Number(txn.amount ?? 0) === 0
                   ? { amount: Number(updates.paymentAmount).toFixed(2) }
                   : {}),
               })
