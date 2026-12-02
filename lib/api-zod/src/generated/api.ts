@@ -46,37 +46,8 @@ export const VerifyEmailBody = zod.object({
 });
 
 export const VerifyEmailResponse = zod.object({
-  user: zod.object({
-    id: zod.string(),
-    email: zod.string(),
-    role: zod.enum(["admin", "doctor", "assistant", "secretary", "nurse", "superadmin"]),
-    clinicId: zod.string(),
-    name: zod.string(),
-    specialty: zod.string().nullish(),
-    whatsappNumber: zod.string().nullish(),
-    isBlocked: zod.boolean(),
-    emailVerifiedAt: zod.coerce.date().nullish(),
-  }),
-  clinic: zod.object({
-    id: zod.string(),
-    name: zod.string(),
-    phone: zod.string().nullish(),
-    address: zod.string().nullish(),
-    ownerId: zod.string(),
-    status: zod.enum([
-      "pending",
-      "pending_approval",
-      "active",
-      "blocked",
-      "deleted",
-    ]),
-    subscriptionStatus: zod.enum(["trial", "basic", "premium", "expired"]),
-    trialEndDate: zod.coerce.date(),
-    requestNumber: zod.string().nullish(),
-    subscriptionPlan: zod.string().nullish(),
-    createdAt: zod.coerce.date(),
-  }),
-  token: zod.string(),
+  status: zod.enum(["verified"]),
+  kind: zod.enum(["account", "invitation"]),
 });
 
 /**
@@ -105,7 +76,7 @@ export const LoginUserResponse = zod.object({
   user: zod.object({
     id: zod.string(),
     email: zod.string(),
-    role: zod.enum(["admin", "doctor", "assistant", "secretary", "nurse", "superadmin"]),
+    role: zod.enum(["admin", "secretary", "nurse", "superadmin"]),
     clinicId: zod.string(),
     name: zod.string(),
     specialty: zod.string().nullish(),
@@ -153,7 +124,9 @@ export const RequestPasswordResetResponse = zod.object({
   resetUrl: zod
     .string()
     .nullish()
-    .describe("Always null. Reset links are delivered out of band by the support team."),
+    .describe(
+      "Always null. Reset links are delivered out of band by the support team.",
+    ),
   expiresAt: zod.coerce.date().nullish(),
 });
 
@@ -273,7 +246,7 @@ export const ListAuthEventsResponse = zod.array(ListAuthEventsResponseItem);
 export const GetCurrentUserResponse = zod.object({
   id: zod.string(),
   email: zod.string(),
-  role: zod.enum(["admin", "doctor", "assistant", "secretary", "nurse", "superadmin"]),
+  role: zod.enum(["admin", "secretary", "nurse", "superadmin"]),
   clinicId: zod.string(),
   name: zod.string(),
   specialty: zod.string().nullish(),
@@ -293,7 +266,7 @@ export const UpdateProfileBody = zod.object({
 export const UpdateProfileResponse = zod.object({
   id: zod.string(),
   email: zod.string(),
-  role: zod.enum(["admin", "doctor", "assistant", "secretary", "nurse", "superadmin"]),
+  role: zod.enum(["admin", "secretary", "nurse", "superadmin"]),
   clinicId: zod.string(),
   name: zod.string(),
   specialty: zod.string().nullish(),
@@ -393,17 +366,29 @@ export const CreateSubscriptionParams = zod.object({
   clinicId: zod.coerce.string(),
 });
 
+export const createSubscriptionBodyBillingPeriodDefault = `monthly`;
+
 export const CreateSubscriptionBody = zod.object({
   planType: zod.enum(["basic", "premium"]),
-  billingPeriod: zod.enum(["monthly", "annual"]).optional(),
-  durationMonths: zod.string().optional(),
-  amount: zod.string().optional(),
+  billingPeriod: zod
+    .enum(["monthly", "annual"])
+    .default(createSubscriptionBodyBillingPeriodDefault),
+  durationMonths: zod
+    .string()
+    .optional()
+    .describe("Requested access duration in months"),
+  amount: zod
+    .string()
+    .optional()
+    .describe("Amount paid in the configured currency"),
   paymentProof: zod
     .string()
-    .min(1)
     .describe("Base64-encoded JPG, PNG, or WebP receipt image data URL"),
-  transactionReference: zod.string().optional(),
-  notes: zod.string().optional(),
+  transactionReference: zod
+    .string()
+    .optional()
+    .describe("Bank or wallet transaction reference"),
+  notes: zod.string().optional().describe("Optional payment notes"),
 });
 
 /**
@@ -425,6 +410,8 @@ export const ListPatientsQueryParams = zod.object({
 export const ListPatientsResponse = zod.object({
   data: zod.array(
     zod.object({
+      checkedInAt: zod.coerce.date().nullish(),
+      activeAppointmentId: zod.string().nullish(),
       id: zod.string(),
       clinicId: zod.string(),
       code: zod.string().nullish(),
@@ -438,15 +425,7 @@ export const ListPatientsResponse = zod.object({
       visitType: zod
         .enum(["New Consultation", "Follow-up", "Re-exam", "Emergency"])
         .nullish(),
-      status: zod.enum(["registered", "paid", "waiting", "in-progress", "completed"]),
-      assignedDoctorId: zod.string().nullish(),
-      paymentStatus: zod.enum(["paid", "free", "unpaid"]).nullish(),
-      paymentAmount: zod.coerce.number().nullish(),
-      paymentMethod: zod.enum(["cash", "vodafone_cash", "instapay", "card", "other"]).nullish(),
-      paymentReference: zod.string().max(120).nullish(),
-      paymentCollectedBy: zod.string().nullish(),
-      paymentShiftDate: zod.string().nullish(),
-      paymentReceivedAt: zod.coerce.date().nullish(),
+      status: zod.enum(["registered", "waiting", "in-progress", "completed"]),
       diagnosis: zod.string().nullish(),
       clinicalNotes: zod.string().nullish(),
       chronicConditions: zod.string().nullish(),
@@ -477,9 +456,6 @@ export const CreatePatientBody = zod
     bloodType: zod.string().nullish(),
     allergies: zod.string().nullish(),
     notes: zod.string().nullish(),
-    visitType: zod
-      .enum(["New Consultation", "Follow-up", "Re-exam", "Emergency"])
-      .nullish(),
   })
   .describe(
     "Creates a master patient record. The patient is NOT placed on the waiting list — placing on the waiting list requires a separate check-in via PATCH (status set to waiting, plus a visitType).",
@@ -494,6 +470,8 @@ export const GetPatientParams = zod.object({
 });
 
 export const GetPatientResponse = zod.object({
+  checkedInAt: zod.coerce.date().nullish(),
+  activeAppointmentId: zod.string().nullish(),
   id: zod.string(),
   clinicId: zod.string(),
   code: zod.string().nullish(),
@@ -507,15 +485,7 @@ export const GetPatientResponse = zod.object({
   visitType: zod
     .enum(["New Consultation", "Follow-up", "Re-exam", "Emergency"])
     .nullish(),
-  status: zod.enum(["registered", "paid", "waiting", "in-progress", "completed"]),
-  assignedDoctorId: zod.string().nullish(),
-  paymentStatus: zod.enum(["paid", "free", "unpaid"]).nullish(),
-  paymentAmount: zod.coerce.number().nullish(),
-  paymentMethod: zod.enum(["cash", "vodafone_cash", "instapay", "card", "other"]).nullish(),
-  paymentReference: zod.string().max(120).nullish(),
-  paymentCollectedBy: zod.string().nullish(),
-  paymentShiftDate: zod.string().nullish(),
-  paymentReceivedAt: zod.coerce.date().nullish(),
+  status: zod.enum(["registered", "waiting", "in-progress", "completed"]),
   diagnosis: zod.string().nullish(),
   clinicalNotes: zod.string().nullish(),
   chronicConditions: zod.string().nullish(),
@@ -548,6 +518,8 @@ export const UpdatePatientBody = zod
   );
 
 export const UpdatePatientResponse = zod.object({
+  checkedInAt: zod.coerce.date().nullish(),
+  activeAppointmentId: zod.string().nullish(),
   id: zod.string(),
   clinicId: zod.string(),
   code: zod.string().nullish(),
@@ -561,15 +533,7 @@ export const UpdatePatientResponse = zod.object({
   visitType: zod
     .enum(["New Consultation", "Follow-up", "Re-exam", "Emergency"])
     .nullish(),
-  status: zod.enum(["registered", "paid", "waiting", "in-progress", "completed"]),
-  assignedDoctorId: zod.string().nullish(),
-  paymentStatus: zod.enum(["paid", "free", "unpaid"]).nullish(),
-  paymentAmount: zod.coerce.number().nullish(),
-  paymentMethod: zod.enum(["cash", "vodafone_cash", "instapay", "card", "other"]).nullish(),
-  paymentReference: zod.string().max(120).nullish(),
-  paymentCollectedBy: zod.string().nullish(),
-  paymentShiftDate: zod.string().nullish(),
-  paymentReceivedAt: zod.coerce.date().nullish(),
+  status: zod.enum(["registered", "waiting", "in-progress", "completed"]),
   diagnosis: zod.string().nullish(),
   clinicalNotes: zod.string().nullish(),
   chronicConditions: zod.string().nullish(),
@@ -587,6 +551,10 @@ export const PatchPatientParams = zod.object({
 export const patchPatientBodyAgeMin = 0;
 export const patchPatientBodyAgeMax = 149;
 
+export const patchPatientBodyPaymentReferenceMax = 120;
+
+export const patchPatientBodyPaymentAmountMin = 0;
+
 export const PatchPatientBody = zod
   .object({
     name: zod.string().optional(),
@@ -603,12 +571,19 @@ export const PatchPatientBody = zod
     visitType: zod
       .enum(["New Consultation", "Follow-up", "Re-exam", "Emergency"])
       .optional(),
-    status: zod.enum(["registered", "paid", "waiting", "in-progress", "completed"]).optional(),
-    paymentMethod: zod.enum(["cash", "vodafone_cash", "instapay", "card", "other"]).optional(),
-    paymentReference: zod.string().max(120).nullish(),
+    status: zod
+      .enum(["registered", "paid", "waiting", "in-progress", "completed"])
+      .optional(),
+    paymentMethod: zod
+      .enum(["cash", "vodafone_cash", "instapay", "card", "other"])
+      .optional(),
+    paymentReference: zod
+      .string()
+      .max(patchPatientBodyPaymentReferenceMax)
+      .nullish(),
     paymentAmount: zod
       .number()
-      .min(0)
+      .min(patchPatientBodyPaymentAmountMin)
       .optional()
       .describe(
         "Collected amount, only honored when marking a zero-amount visit paid (walk-in fill); never rewrites a recorded amount.",
@@ -620,6 +595,8 @@ export const PatchPatientBody = zod
   .describe("Partial update — any subset of mutable patient fields.");
 
 export const PatchPatientResponse = zod.object({
+  checkedInAt: zod.coerce.date().nullish(),
+  activeAppointmentId: zod.string().nullish(),
   id: zod.string(),
   clinicId: zod.string(),
   code: zod.string().nullish(),
@@ -633,15 +610,7 @@ export const PatchPatientResponse = zod.object({
   visitType: zod
     .enum(["New Consultation", "Follow-up", "Re-exam", "Emergency"])
     .nullish(),
-  status: zod.enum(["registered", "paid", "waiting", "in-progress", "completed"]),
-  assignedDoctorId: zod.string().nullish(),
-  paymentStatus: zod.enum(["paid", "free", "unpaid"]).nullish(),
-  paymentAmount: zod.coerce.number().nullish(),
-  paymentMethod: zod.enum(["cash", "vodafone_cash", "instapay", "card", "other"]).nullish(),
-  paymentReference: zod.string().max(120).nullish(),
-  paymentCollectedBy: zod.string().nullish(),
-  paymentShiftDate: zod.string().nullish(),
-  paymentReceivedAt: zod.coerce.date().nullish(),
+  status: zod.enum(["registered", "waiting", "in-progress", "completed"]),
   diagnosis: zod.string().nullish(),
   clinicalNotes: zod.string().nullish(),
   chronicConditions: zod.string().nullish(),
@@ -1071,6 +1040,19 @@ export const GetFinanceSummaryResponse = zod.object({
 });
 
 /**
+ * @summary Generate an email verification link (superadmin only, audit-logged, delivered out of band)
+ */
+export const GenerateEmailVerificationLinkBody = zod.object({
+  email: zod.string(),
+});
+
+export const GenerateEmailVerificationLinkResponse = zod.object({
+  email: zod.string().optional(),
+  verifyUrl: zod.string().optional(),
+  expiresAt: zod.coerce.date().optional(),
+});
+
+/**
  * @summary SuperAdmin - list all clinics
  */
 export const AdminListClinicsResponseItem = zod.object({
@@ -1180,7 +1162,7 @@ export const ListTeamMembersResponse = zod.object({
       id: zod.string(),
       email: zod.string(),
       name: zod.string(),
-      role: zod.enum(["admin", "doctor", "assistant", "secretary", "nurse"]),
+      role: zod.enum(["admin", "secretary", "nurse"]),
       isOwner: zod.boolean(),
       isBlocked: zod.boolean(),
       createdAt: zod.coerce.date(),
@@ -1207,18 +1189,21 @@ export const ListInvitationsParams = zod.object({
   clinicId: zod.coerce.string(),
 });
 
-export const ListInvitationsResponseItem = zod.object({
-  id: zod.string(),
-  clinicId: zod.string(),
-  email: zod.string(),
-  name: zod.string(),
-  role: zod.enum(["doctor", "assistant", "secretary", "nurse"]),
-  token: zod.string(),
-  status: zod.enum(["pending", "accepted", "revoked", "expired"]),
-  invitedBy: zod.string(),
-  expiresAt: zod.coerce.date(),
-  createdAt: zod.coerce.date(),
-});
+export const ListInvitationsResponseItem = zod
+  .object({
+    id: zod.string(),
+    clinicId: zod.string(),
+    email: zod.string(),
+    name: zod.string(),
+    role: zod.enum(["secretary", "nurse"]),
+    status: zod.enum(["pending", "verified", "accepted", "revoked", "expired"]),
+    invitedBy: zod.string(),
+    expiresAt: zod.coerce.date(),
+    createdAt: zod.coerce.date(),
+  })
+  .describe(
+    "Pending invitation as listed for the clinic team. The raw invite token is never listed; it is returned once at creation (InvitationCreated) and only a hash is stored.",
+  );
 export const ListInvitationsResponse = zod.array(ListInvitationsResponseItem);
 
 /**
@@ -1231,7 +1216,7 @@ export const CreateInvitationParams = zod.object({
 export const CreateInvitationBody = zod.object({
   email: zod.string().email(),
   name: zod.string().min(1),
-  role: zod.enum(["doctor", "assistant", "secretary", "nurse"]),
+  role: zod.enum(["secretary", "nurse"]),
 });
 
 /**
@@ -1252,8 +1237,12 @@ export const GetInvitationParams = zod.object({
 export const GetInvitationResponse = zod.object({
   email: zod.string(),
   name: zod.string(),
-  role: zod.enum(["doctor", "assistant", "secretary", "nurse"]),
+  role: zod.enum(["secretary", "nurse"]),
   clinicName: zod.string(),
+  status: zod
+    .enum(["pending", "verified"])
+    .optional()
+    .describe("pending = email not confirmed yet, verified = ready to accept"),
   expiresAt: zod.coerce.date(),
 });
 
@@ -1275,7 +1264,7 @@ export const AcceptInvitationResponse = zod.object({
   user: zod.object({
     id: zod.string(),
     email: zod.string(),
-    role: zod.enum(["admin", "doctor", "assistant", "secretary", "nurse", "superadmin"]),
+    role: zod.enum(["admin", "secretary", "nurse", "superadmin"]),
     clinicId: zod.string(),
     name: zod.string(),
     specialty: zod.string().nullish(),
