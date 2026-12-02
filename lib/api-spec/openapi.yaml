@@ -1797,7 +1797,18 @@ components:
           enum: [New Consultation, Follow-up, Re-exam, Emergency]
         status:
           type: string
-          enum: [waiting, in-progress, completed]
+          enum: [registered, paid, waiting, in-progress, completed]
+        paymentMethod:
+          type: string
+          enum: [cash, vodafone_cash, instapay, card, other]
+        paymentReference:
+          type: string
+          maxLength: 120
+          nullable: true
+        paymentAmount:
+          type: number
+          minimum: 0
+          description: Collected amount, only honored when marking a zero-amount visit paid (walk-in fill); never rewrites a recorded amount.
         diagnosis:
           type: string
           nullable: true
