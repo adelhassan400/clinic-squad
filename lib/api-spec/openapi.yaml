@@ -78,11 +78,11 @@ paths:
               $ref: "#/components/schemas/VerifyEmailBody"
       responses:
         "200":
-          description: Email verified — returns an authenticated session
+          description: Email verified; kind tells whether an account or an invitation email was confirmed
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AuthResponse"
+                $ref: "#/components/schemas/VerifyEmailResponse"
         "400":
           description: Invalid or expired token
 
@@ -903,6 +903,41 @@ paths:
                 $ref: "#/components/schemas/FinanceSummary"
 
   # SuperAdmin endpoints
+  /admin/email-verification-link:
+    post:
+      operationId: generateEmailVerificationLink
+      tags: [admin]
+      summary: Generate an email verification link (superadmin only, audit-logged, delivered out of band)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+              required: [email]
+      responses:
+        "200":
+          description: Verification link generated; returned once to the superadmin
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  email:
+                    type: string
+                  verifyUrl:
+                    type: string
+                  expiresAt:
+                    type: string
+                    format: date-time
+        "404":
+          description: No unverified account or pending invitation for that email
+        "409":
+          description: Email already verified
+
   /admin/clinics:
     get:
       operationId: adminListClinics
@@ -1054,7 +1089,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Invitation"
+                $ref: "#/components/schemas/InvitationCreated"
         "409":
           description: Email already on team or already invited
         "402":
@@ -1160,6 +1195,7 @@ components:
 
     Invitation:
       type: object
+      description: Pending invitation as listed for the clinic team. The raw invite token is never listed; it is returned once at creation (InvitationCreated) and only a hash is stored.
       properties:
         id:
           type: string
@@ -1172,11 +1208,38 @@ components:
         role:
           type: string
           enum: [secretary, nurse]
+        status:
+          type: string
+          enum: [pending, verified, accepted, revoked, expired]
+        invitedBy:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+      required: [id, clinicId, email, name, role, status, invitedBy, expiresAt, createdAt]
+
+    InvitationCreated:
+      type: object
+      description: Returned once when an invitation is created; the only place the raw invite token appears.
+      properties:
+        id:
+          type: string
+        clinicId:
+          type: string
+        email:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
         token:
           type: string
         status:
           type: string
-          enum: [pending, accepted, revoked, expired]
+          enum: [pending, verified, accepted, revoked, expired]
         invitedBy:
           type: string
         expiresAt:
@@ -1199,6 +1262,10 @@ components:
           enum: [secretary, nurse]
         clinicName:
           type: string
+        status:
+          type: string
+          enum: [pending, verified]
+          description: pending = email not confirmed yet, verified = ready to accept
         expiresAt:
           type: string
           format: date-time
@@ -1331,6 +1398,17 @@ components:
         token:
           type: string
       required: [token]
+
+    VerifyEmailResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [verified]
+        kind:
+          type: string
+          enum: [account, invitation]
+      required: [status, kind]
 
     ResendVerificationBody:
       type: object
