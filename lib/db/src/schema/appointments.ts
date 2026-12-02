@@ -13,6 +13,9 @@ export const appointmentsTable = pgTable("appointments", {
   type: text("type").notNull(),
   notes: text("notes"),
   fee: numeric("fee", { precision: 10, scale: 2 }),
+  // The clinic_visit_prices row the fee was resolved from at check-in; NULL
+  // when no price was configured (fee stays NULL too, never a fake zero).
+  priceId: text("price_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });
