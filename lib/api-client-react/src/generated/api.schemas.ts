@@ -13,8 +13,6 @@ export type InvitationRole =
   (typeof InvitationRole)[keyof typeof InvitationRole];
 
 export const InvitationRole = {
-  doctor: "doctor",
-  assistant: "assistant",
   secretary: "secretary",
   nurse: "nurse",
 } as const;
@@ -24,19 +22,49 @@ export type InvitationStatus =
 
 export const InvitationStatus = {
   pending: "pending",
+  verified: "verified",
   accepted: "accepted",
   revoked: "revoked",
   expired: "expired",
 } as const;
 
+/**
+ * Pending invitation as listed for the clinic team. The raw invite token is never listed; it is returned once at creation (InvitationCreated) and only a hash is stored.
+ */
 export interface Invitation {
   id: string;
   clinicId: string;
   email: string;
   name: string;
   role: InvitationRole;
-  token: string;
   status: InvitationStatus;
+  invitedBy: string;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export type InvitationCreatedStatus =
+  (typeof InvitationCreatedStatus)[keyof typeof InvitationCreatedStatus];
+
+export const InvitationCreatedStatus = {
+  pending: "pending",
+  verified: "verified",
+  accepted: "accepted",
+  revoked: "revoked",
+  expired: "expired",
+} as const;
+
+/**
+ * Returned once when an invitation is created; the only place the raw invite token appears.
+ */
+export interface InvitationCreated {
+  id: string;
+  clinicId: string;
+  email: string;
+  name: string;
+  role: string;
+  token: string;
+  status: InvitationCreatedStatus;
   invitedBy: string;
   expiresAt: string;
   createdAt: string;
@@ -46,10 +74,19 @@ export type InvitationPublicRole =
   (typeof InvitationPublicRole)[keyof typeof InvitationPublicRole];
 
 export const InvitationPublicRole = {
-  doctor: "doctor",
-  assistant: "assistant",
   secretary: "secretary",
   nurse: "nurse",
+} as const;
+
+/**
+ * pending = email not confirmed yet, verified = ready to accept
+ */
+export type InvitationPublicStatus =
+  (typeof InvitationPublicStatus)[keyof typeof InvitationPublicStatus];
+
+export const InvitationPublicStatus = {
+  pending: "pending",
+  verified: "verified",
 } as const;
 
 export interface InvitationPublic {
@@ -57,6 +94,8 @@ export interface InvitationPublic {
   name: string;
   role: InvitationPublicRole;
   clinicName: string;
+  /** pending = email not confirmed yet, verified = ready to accept */
+  status?: InvitationPublicStatus;
   expiresAt: string;
 }
 
@@ -64,8 +103,6 @@ export type CreateInvitationBodyRole =
   (typeof CreateInvitationBodyRole)[keyof typeof CreateInvitationBodyRole];
 
 export const CreateInvitationBodyRole = {
-  doctor: "doctor",
-  assistant: "assistant",
   secretary: "secretary",
   nurse: "nurse",
 } as const;
@@ -89,8 +126,6 @@ export type TeamMemberRole =
 
 export const TeamMemberRole = {
   admin: "admin",
-  doctor: "doctor",
-  assistant: "assistant",
   secretary: "secretary",
   nurse: "nurse",
 } as const;
@@ -140,8 +175,6 @@ export type UserRole = (typeof UserRole)[keyof typeof UserRole];
 
 export const UserRole = {
   admin: "admin",
-  doctor: "doctor",
-  assistant: "assistant",
   secretary: "secretary",
   nurse: "nurse",
   superadmin: "superadmin",
@@ -166,7 +199,6 @@ export const ClinicStatus = {
   pending_approval: "pending_approval",
   active: "active",
   blocked: "blocked",
-  deactivated: "deactivated",
   deleted: "deleted",
 } as const;
 
@@ -210,6 +242,26 @@ export interface RegisterResponse {
 
 export interface VerifyEmailBody {
   token: string;
+}
+
+export type VerifyEmailResponseStatus =
+  (typeof VerifyEmailResponseStatus)[keyof typeof VerifyEmailResponseStatus];
+
+export const VerifyEmailResponseStatus = {
+  verified: "verified",
+} as const;
+
+export type VerifyEmailResponseKind =
+  (typeof VerifyEmailResponseKind)[keyof typeof VerifyEmailResponseKind];
+
+export const VerifyEmailResponseKind = {
+  account: "account",
+  invitation: "invitation",
+} as const;
+
+export interface VerifyEmailResponse {
+  status: VerifyEmailResponseStatus;
+  kind: VerifyEmailResponseKind;
 }
 
 export interface ResendVerificationBody {
@@ -405,9 +457,17 @@ export const CreateSubscriptionBodyPlanType = {
   premium: "premium",
 } as const;
 
+export type CreateSubscriptionBodyBillingPeriod =
+  (typeof CreateSubscriptionBodyBillingPeriod)[keyof typeof CreateSubscriptionBodyBillingPeriod];
+
+export const CreateSubscriptionBodyBillingPeriod = {
+  monthly: "monthly",
+  annual: "annual",
+} as const;
+
 export interface CreateSubscriptionBody {
   planType: CreateSubscriptionBodyPlanType;
-  billingPeriod?: "monthly" | "annual";
+  billingPeriod?: CreateSubscriptionBodyBillingPeriod;
   /** Requested access duration in months */
   durationMonths?: string;
   /** Amount paid in the configured currency */
@@ -435,7 +495,6 @@ export type PatientStatus = (typeof PatientStatus)[keyof typeof PatientStatus];
 
 export const PatientStatus = {
   registered: "registered",
-  paid: "paid",
   waiting: "waiting",
   "in-progress": "in-progress",
   completed: "completed",
@@ -456,14 +515,6 @@ export interface Patient {
   notes?: string | null;
   visitType?: PatientVisitType;
   status: PatientStatus;
-  assignedDoctorId?: string | null;
-  paymentStatus?: "paid" | "free" | "unpaid" | null;
-  paymentAmount?: number | null;
-  paymentMethod?: "cash" | "vodafone_cash" | "instapay" | "card" | "other" | null;
-  paymentReference?: string | null;
-  paymentCollectedBy?: string | null;
-  paymentShiftDate?: string | null;
-  paymentReceivedAt?: string | null;
   diagnosis?: string | null;
   clinicalNotes?: string | null;
   chronicConditions?: string | null;
@@ -485,7 +536,6 @@ export interface CreatePatientBody {
   bloodType?: string | null;
   allergies?: string | null;
   notes?: string | null;
-  visitType?: PatientVisitType;
 }
 
 export type UpdatePatientBodyVisitType =
@@ -509,6 +559,17 @@ export const UpdatePatientBodyStatus = {
   completed: "completed",
 } as const;
 
+export type UpdatePatientBodyPaymentMethod =
+  (typeof UpdatePatientBodyPaymentMethod)[keyof typeof UpdatePatientBodyPaymentMethod];
+
+export const UpdatePatientBodyPaymentMethod = {
+  cash: "cash",
+  vodafone_cash: "vodafone_cash",
+  instapay: "instapay",
+  card: "card",
+  other: "other",
+} as const;
+
 /**
  * Partial update — any subset of mutable patient fields.
  */
@@ -526,7 +587,8 @@ export interface UpdatePatientBody {
   notes?: string | null;
   visitType?: UpdatePatientBodyVisitType;
   status?: UpdatePatientBodyStatus;
-  paymentMethod?: "cash" | "vodafone_cash" | "instapay" | "card" | "other";
+  paymentMethod?: UpdatePatientBodyPaymentMethod;
+  /** @maxLength 120 */
   paymentReference?: string | null;
   /**
    * Collected amount, only honored when marking a zero-amount visit paid (walk-in fill); never rewrites a recorded amount.
@@ -786,4 +848,14 @@ export type ListPrescriptionsParams = {
 
 export type GetFinanceSummaryParams = {
   year?: number;
+};
+
+export type GenerateEmailVerificationLinkBody = {
+  email: string;
+};
+
+export type GenerateEmailVerificationLink200 = {
+  email?: string;
+  verifyUrl?: string;
+  expiresAt?: string;
 };
