@@ -76,6 +76,17 @@ mutation filters by `clinic_id`. A user from clinic A gets 403 on clinic B's
 financial endpoints; a transaction id from another clinic resolves 404. The
 platform superadmin is the only cross-tenant role, by design.
 
+## Walk-in amounts
+
+A walk-in checked in without an appointment records amount 0 (there is no
+configured fee server-side; per-visit-type prices live in the reception UI).
+When the desk later marks the visit paid it may send `paymentAmount`; the API
+honors it only to fill a zero recorded amount and to set the day's ledger row
+if that row is still 0. A non-zero recorded amount (an appointment fee or an
+already collected payment) is never rewritten through this path, so historical
+payments stay intact for audit. With no amount sent, behavior is unchanged:
+the visit is paid with amount 0 and staff adjust via owner-level edits.
+
 ## Guarantees against the common abuse paths
 
 - **Unauthorized status changes**: every transition is checked against the
