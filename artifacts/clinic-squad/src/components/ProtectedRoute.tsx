@@ -81,8 +81,12 @@ export function ProtectedRoute({ children, requireRole }: Props) {
     : null;
 
   const financeOnlyPage = location.startsWith("/finances") || location.startsWith("/insights");
-  const canFinance = isSuperAdmin || user?.role === "admin" || (!!user && clinic?.ownerId === user.id);
-  if ((allowedRoles && (!user?.role || !allowedRoles.includes(user.role as Role))) || (financeOnlyPage && !canFinance)) {
+  const canFinance = isSuperAdmin || user?.role === "admin" || user?.role === "manager" || (!!user && clinic?.ownerId === user.id);
+  // Checkout is desk work: founder, admin, manager, secretary. Nurse,
+  // assistant and invited (non-founder) doctors are kept out.
+  const checkoutPage = location.startsWith("/checkout");
+  const canCollect = isSuperAdmin || user?.role === "admin" || user?.role === "manager" || user?.role === "secretary" || (!!user && clinic?.ownerId === user.id);
+  if ((allowedRoles && (!user?.role || !allowedRoles.includes(user.role as Role))) || (financeOnlyPage && !canFinance) || (checkoutPage && !canCollect)) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="text-center">

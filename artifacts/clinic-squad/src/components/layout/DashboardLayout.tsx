@@ -79,6 +79,7 @@ export function DashboardLayout({ children }: Props) {
           { href: "/dashboard", labelKey: "sidebar.dashboard", icon: LayoutDashboard },
           { href: "/patients", labelKey: "sidebar.patients", icon: Users },
           { href: "/appointments", labelKey: "sidebar.appointments", icon: Calendar },
+          { href: "/checkout", labelKey: "sidebar.checkout", icon: Receipt },
           { href: "/insights", labelKey: "sidebar.insights", icon: BarChart2 },
           { href: "/finances", labelKey: "sidebar.finances", icon: TrendingUp },
           { href: "/subscription", labelKey: "sidebar.subscription", icon: Crown },
@@ -98,6 +99,7 @@ export function DashboardLayout({ children }: Props) {
             children: [{ href: "/prescriptions", labelKey: "sidebar.prescriptions", icon: Pill }],
           },
           ...(canFinance ? [
+            { href: "/checkout", labelKey: "sidebar.checkout", icon: Receipt },
             { href: "/insights", labelKey: "sidebar.insights", icon: BarChart2 },
             { href: "/finances", labelKey: "sidebar.finances", icon: TrendingUp },
           ] : []),
@@ -109,7 +111,10 @@ export function DashboardLayout({ children }: Props) {
           { href: "/dashboard", labelKey: "sidebar.dashboard", icon: LayoutDashboard },
           { href: "/patients", labelKey: "sidebar.patients", icon: Users },
           { href: "/waiting-list", labelKey: "sidebar.waitingList", icon: Stethoscope },
-          { href: "/checkout", labelKey: "sidebar.checkout", icon: Receipt },
+          // Checkout is desk work: secretary only, never nurse/assistant.
+          ...(user?.role === "secretary" ? [
+            { href: "/checkout", labelKey: "sidebar.checkout", icon: Receipt },
+          ] : []),
           { href: "/appointments", labelKey: "sidebar.appointments", icon: Calendar },
           { href: "/settings", labelKey: "sidebar.settings", icon: Settings },
         ];

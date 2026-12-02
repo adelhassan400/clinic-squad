@@ -606,6 +606,13 @@ export const PatchPatientBody = zod
     status: zod.enum(["registered", "paid", "waiting", "in-progress", "completed"]).optional(),
     paymentMethod: zod.enum(["cash", "vodafone_cash", "instapay", "card", "other"]).optional(),
     paymentReference: zod.string().max(120).nullish(),
+    paymentAmount: zod
+      .number()
+      .min(0)
+      .optional()
+      .describe(
+        "Collected amount, only honored when marking a zero-amount visit paid (walk-in fill); never rewrites a recorded amount.",
+      ),
     diagnosis: zod.string().nullish(),
     clinicalNotes: zod.string().nullish(),
     chronicConditions: zod.string().nullish(),
