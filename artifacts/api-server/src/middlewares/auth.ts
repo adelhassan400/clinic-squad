@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import { eq } from "drizzle-orm";
 import { db, clinicsTable, usersTable } from "@workspace/db";
 import { verifyToken } from "../lib/auth-security.js";
-import { isPreActivationClinicStatus } from "../lib/access-policy.js";
+import { canAccessFinance, canCollectPayment, isPreActivationClinicStatus } from "../lib/access-policy.js";
 
 export interface AuthedUser {
   id: string;
@@ -129,23 +129,41 @@ export async function requireActiveClinic(
   next();
 }
 
-// Finance data: admin and superadmin, or the clinic's founding owner (authoritative owner_id).
+/** True when the user is the clinic's founding owner (authoritative owner_id). */
+export async function isClinicFounder(user: AuthedUser): Promise<boolean> {
+  const clinic = (await db.select({ ownerId: clinicsTable.ownerId }).from(clinicsTable).where(eq(clinicsTable.id, user.clinicId)).limit(1))[0];
+  return !!clinic && clinic.ownerId === user.id;
+}
+
+// Finance data (reports, daily cash totals, manual records): owner-level roles,
+// or the clinic's founding owner regardless of role (a founding doctor has the
+// role "doctor" but still owns the clinic's finances).
 export async function requireFinanceAccess(req: Request, res: Response, next: NextFunction): Promise<void> {
   const user = req.authUser;
   if (!user) {
     res.status(401).json({ error: "Unauthorized" });
     return;
   }
-  if (user.role === "superadmin" || user.role === "admin") {
-    next();
-    return;
-  }
-  const clinic = (await db.select({ ownerId: clinicsTable.ownerId }).from(clinicsTable).where(eq(clinicsTable.id, user.clinicId)).limit(1))[0];
-  if (clinic && clinic.ownerId === user.id) {
+  if (canAccessFinance(user.role) || (await isClinicFounder(user))) {
     next();
     return;
   }
   res.status(403).json({ error: "Forbidden" });
+}
+
+// Recording money (collecting cash, marking paid): the reception desk and
+// owner-level roles, plus the founding owner.
+export async function requirePaymentCollectionAccess(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const user = req.authUser;
+  if (!user) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  if (canCollectPayment(user.role) || (await isClinicFounder(user))) {
+    next();
+    return;
+  }
+  res.status(403).json({ error: "Only reception or clinic management can record payments" });
 }
 
 export function requireRole(...roles: string[]) {
