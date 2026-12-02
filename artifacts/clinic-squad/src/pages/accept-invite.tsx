@@ -27,6 +27,8 @@ export default function AcceptInvitePage() {
   const { toast } = useToast();
   const [, setLocation] = useLocation();
   const [showPw, setShowPw] = useState(false);
+  // Set when the server rejects acceptance because the email is not verified yet.
+  const [awaitingVerification, setAwaitingVerification] = useState(false);
 
   const inviteQ = useGetInvitation(token, { query: { queryKey: getGetInvitationQueryKey(token), enabled: !!token, retry: false } });
   const acceptMut = useAcceptInvitation();
@@ -45,7 +47,12 @@ export default function AcceptInvitePage() {
           toast({ title: t("invite.toast.welcome") });
           setLocation("/dashboard");
         },
-        onError: () => {
+        onError: (error: any) => {
+          const code = error?.response?.data?.code ?? error?.data?.code;
+          if (code === "INVITATION_EMAIL_NOT_VERIFIED") {
+            setAwaitingVerification(true);
+            return;
+          }
           toast({
             title: t("invite.toast.failed"),
             description: t("invite.toast.failedDesc"),
@@ -79,6 +86,12 @@ export default function AcceptInvitePage() {
               <AlertTriangle className="w-10 h-10 text-destructive mx-auto mb-3" />
               <h1 className="text-xl font-bold mb-2">{t("invite.invalid.title")}</h1>
               <p className="text-sm text-muted-foreground">{t("invite.invalid.body")}</p>
+            </div>
+          ) : awaitingVerification || (inviteQ.data as any).status === "pending" ? (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-6 text-center">
+              <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto mb-3" />
+              <h1 className="text-xl font-bold mb-2">{t("invite.pending.title")}</h1>
+              <p className="text-sm text-muted-foreground">{t("invite.pending.desc")}</p>
             </div>
           ) : (
             <>
