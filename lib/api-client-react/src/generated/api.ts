@@ -39,9 +39,12 @@ import type {
   FinanceSummary,
   ForgotPasswordBody,
   ForgotPasswordResponse,
+  GenerateEmailVerificationLink200,
+  GenerateEmailVerificationLinkBody,
   GetFinanceSummaryParams,
   HealthStatus,
   Invitation,
+  InvitationCreated,
   InvitationPublic,
   LabResult,
   LabResultList,
@@ -69,6 +72,7 @@ import type {
   UpdateProfileBody,
   User,
   VerifyEmailBody,
+  VerifyEmailResponse,
 } from "./api.schemas";
 
 import { customFetch } from "../custom-fetch";
@@ -251,8 +255,8 @@ export const getVerifyEmailUrl = () => {
 export const verifyEmail = async (
   verifyEmailBody: VerifyEmailBody,
   options?: RequestInit,
-): Promise<AuthResponse> => {
-  return customFetch<AuthResponse>(getVerifyEmailUrl(), {
+): Promise<VerifyEmailResponse> => {
+  return customFetch<VerifyEmailResponse>(getVerifyEmailUrl(), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...options?.headers },
@@ -3575,6 +3579,96 @@ export function useGetFinanceSummary<
 }
 
 /**
+ * @summary Generate an email verification link (superadmin only, audit-logged, delivered out of band)
+ */
+export const getGenerateEmailVerificationLinkUrl = () => {
+  return `/api/admin/email-verification-link`;
+};
+
+export const generateEmailVerificationLink = async (
+  generateEmailVerificationLinkBody: GenerateEmailVerificationLinkBody,
+  options?: RequestInit,
+): Promise<GenerateEmailVerificationLink200> => {
+  return customFetch<GenerateEmailVerificationLink200>(
+    getGenerateEmailVerificationLinkUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(generateEmailVerificationLinkBody),
+    },
+  );
+};
+
+export const getGenerateEmailVerificationLinkMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof generateEmailVerificationLink>>,
+    TError,
+    { data: BodyType<GenerateEmailVerificationLinkBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof generateEmailVerificationLink>>,
+  TError,
+  { data: BodyType<GenerateEmailVerificationLinkBody> },
+  TContext
+> => {
+  const mutationKey = ["generateEmailVerificationLink"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof generateEmailVerificationLink>>,
+    { data: BodyType<GenerateEmailVerificationLinkBody> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return generateEmailVerificationLink(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type GenerateEmailVerificationLinkMutationResult = NonNullable<
+  Awaited<ReturnType<typeof generateEmailVerificationLink>>
+>;
+export type GenerateEmailVerificationLinkMutationBody =
+  BodyType<GenerateEmailVerificationLinkBody>;
+export type GenerateEmailVerificationLinkMutationError = ErrorType<void>;
+
+/**
+ * @summary Generate an email verification link (superadmin only, audit-logged, delivered out of band)
+ */
+export const useGenerateEmailVerificationLink = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof generateEmailVerificationLink>>,
+    TError,
+    { data: BodyType<GenerateEmailVerificationLinkBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof generateEmailVerificationLink>>,
+  TError,
+  { data: BodyType<GenerateEmailVerificationLinkBody> },
+  TContext
+> => {
+  return useMutation(getGenerateEmailVerificationLinkMutationOptions(options));
+};
+
+/**
  * @summary SuperAdmin - list all clinics
  */
 export const getAdminListClinicsUrl = () => {
@@ -4165,8 +4259,8 @@ export const createInvitation = async (
   clinicId: string,
   createInvitationBody: CreateInvitationBody,
   options?: RequestInit,
-): Promise<Invitation> => {
-  return customFetch<Invitation>(getCreateInvitationUrl(clinicId), {
+): Promise<InvitationCreated> => {
+  return customFetch<InvitationCreated>(getCreateInvitationUrl(clinicId), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...options?.headers },
