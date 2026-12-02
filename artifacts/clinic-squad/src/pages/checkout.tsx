@@ -85,6 +85,10 @@ export default function CheckoutPage() {
           status: "paid",
           paymentMethod,
           paymentReference: reference || null,
+          // Walk-in visits record amount 0 at check-in; the backend fills a
+          // zero amount with what the desk actually charged here and never
+          // rewrites a non-zero recorded amount.
+          ...(amount !== null ? { paymentAmount: amount } : {}),
         },
       },
       {
@@ -135,7 +139,7 @@ export default function CheckoutPage() {
   };
 
   return (
-    <ProtectedRoute requireRole={["admin", "doctor", "assistant", "secretary", "nurse"]}>
+    <ProtectedRoute requireRole={["admin", "doctor", "manager", "secretary"]}>
       <DashboardLayout>
         <div className="p-6 max-w-6xl mx-auto">
           <div className="flex items-start justify-between mb-6 flex-wrap gap-4">
