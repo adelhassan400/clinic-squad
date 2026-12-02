@@ -26,12 +26,14 @@ import type {
   ChangePasswordBody,
   ChangePasswordResponse,
   Clinic,
+  ClinicVisitPrice,
   CreateAppointmentBody,
   CreateFinanceBody,
   CreateInvitationBody,
   CreateLabResultBody,
   CreatePatientBody,
   CreatePrescriptionBody,
+  CreatePriceBody,
   CreateSubscriptionBody,
   DashboardSummary,
   Finance,
@@ -61,6 +63,8 @@ import type {
   ResendVerificationResponse,
   ResetPasswordBody,
   ResetPasswordResponse,
+  ResolvePriceParams,
+  ResolvePriceResponse,
   Subscription,
   TeamOverview,
   UpdateAppointmentBody,
@@ -2675,6 +2679,295 @@ export const useDeleteAppointment = <
 > => {
   return useMutation(getDeleteAppointmentMutationOptions(options));
 };
+
+/**
+ * @summary List versioned visit prices
+ */
+export const getListPricesUrl = (clinicId: string) => {
+  return `/api/clinics/${clinicId}/prices`;
+};
+
+export const listPrices = async (
+  clinicId: string,
+  options?: RequestInit,
+): Promise<ClinicVisitPrice[]> => {
+  return customFetch<ClinicVisitPrice[]>(getListPricesUrl(clinicId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListPricesQueryKey = (clinicId: string) => {
+  return [`/api/clinics/${clinicId}/prices`] as const;
+};
+
+export const getListPricesQueryOptions = <
+  TData = Awaited<ReturnType<typeof listPrices>>,
+  TError = ErrorType<unknown>,
+>(
+  clinicId: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listPrices>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListPricesQueryKey(clinicId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listPrices>>> = ({
+    signal,
+  }) => listPrices(clinicId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: !!clinicId,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof listPrices>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListPricesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listPrices>>
+>;
+export type ListPricesQueryError = ErrorType<unknown>;
+
+/**
+ * @summary List versioned visit prices
+ */
+
+export function useListPrices<
+  TData = Awaited<ReturnType<typeof listPrices>>,
+  TError = ErrorType<unknown>,
+>(
+  clinicId: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listPrices>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListPricesQueryOptions(clinicId, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Add a price version (owner-level only, append-only)
+ */
+export const getCreatePriceUrl = (clinicId: string) => {
+  return `/api/clinics/${clinicId}/prices`;
+};
+
+export const createPrice = async (
+  clinicId: string,
+  createPriceBody: CreatePriceBody,
+  options?: RequestInit,
+): Promise<ClinicVisitPrice> => {
+  return customFetch<ClinicVisitPrice>(getCreatePriceUrl(clinicId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(createPriceBody),
+  });
+};
+
+export const getCreatePriceMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createPrice>>,
+    TError,
+    { clinicId: string; data: BodyType<CreatePriceBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createPrice>>,
+  TError,
+  { clinicId: string; data: BodyType<CreatePriceBody> },
+  TContext
+> => {
+  const mutationKey = ["createPrice"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createPrice>>,
+    { clinicId: string; data: BodyType<CreatePriceBody> }
+  > = (props) => {
+    const { clinicId, data } = props ?? {};
+
+    return createPrice(clinicId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreatePriceMutationResult = NonNullable<
+  Awaited<ReturnType<typeof createPrice>>
+>;
+export type CreatePriceMutationBody = BodyType<CreatePriceBody>;
+export type CreatePriceMutationError = ErrorType<void>;
+
+/**
+ * @summary Add a price version (owner-level only, append-only)
+ */
+export const useCreatePrice = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createPrice>>,
+    TError,
+    { clinicId: string; data: BodyType<CreatePriceBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof createPrice>>,
+  TError,
+  { clinicId: string; data: BodyType<CreatePriceBody> },
+  TContext
+> => {
+  return useMutation(getCreatePriceMutationOptions(options));
+};
+
+/**
+ * @summary Resolve the current price for a visit type and optional doctor
+ */
+export const getResolvePriceUrl = (
+  clinicId: string,
+  params: ResolvePriceParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/clinics/${clinicId}/prices/resolve?${stringifiedParams}`
+    : `/api/clinics/${clinicId}/prices/resolve`;
+};
+
+export const resolvePrice = async (
+  clinicId: string,
+  params: ResolvePriceParams,
+  options?: RequestInit,
+): Promise<ResolvePriceResponse> => {
+  return customFetch<ResolvePriceResponse>(
+    getResolvePriceUrl(clinicId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getResolvePriceQueryKey = (
+  clinicId: string,
+  params?: ResolvePriceParams,
+) => {
+  return [
+    `/api/clinics/${clinicId}/prices/resolve`,
+    ...(params ? [params] : []),
+  ] as const;
+};
+
+export const getResolvePriceQueryOptions = <
+  TData = Awaited<ReturnType<typeof resolvePrice>>,
+  TError = ErrorType<unknown>,
+>(
+  clinicId: string,
+  params: ResolvePriceParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof resolvePrice>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getResolvePriceQueryKey(clinicId, params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof resolvePrice>>> = ({
+    signal,
+  }) => resolvePrice(clinicId, params, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: !!clinicId,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof resolvePrice>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ResolvePriceQueryResult = NonNullable<
+  Awaited<ReturnType<typeof resolvePrice>>
+>;
+export type ResolvePriceQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Resolve the current price for a visit type and optional doctor
+ */
+
+export function useResolvePrice<
+  TData = Awaited<ReturnType<typeof resolvePrice>>,
+  TError = ErrorType<unknown>,
+>(
+  clinicId: string,
+  params: ResolvePriceParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof resolvePrice>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getResolvePriceQueryOptions(clinicId, params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
 
 /**
  * @summary List financial records
