@@ -8,10 +8,19 @@ export function isPreActivationClinicStatus(status: string | null | undefined): 
   return !!status && PRE_ACTIVATION_STATUSES.includes(status);
 }
 
-// Roles that may read or write clinic finance data. Doctors are not included as a role:
-// the clinic's founding owner (clinics.owner_id) is allowed separately by requireFinanceAccess,
-// and doctors added to the team keep clinical access only.
-export const FINANCE_ROLES = ["admin", "superadmin"];
+// Roles that may read or write clinic finance data (reports, daily totals,
+// manual income/expense records). Doctors are not included as a role:
+// the clinic's founding owner (clinics.owner_id) is allowed separately, and
+// doctors added to the team keep clinical access only.
+export const FINANCE_ROLES = ["admin", "manager", "superadmin"];
+
+// Roles that may record money changing hands: collecting cash at check-in and
+// marking a patient or cash transaction paid (the reception desk).
+export const PAYMENT_COLLECTION_ROLES = ["admin", "manager", "secretary", "superadmin"];
+
+export function canCollectPayment(role: string | null | undefined): boolean {
+  return !!role && PAYMENT_COLLECTION_ROLES.includes(role);
+}
 
 // Roles that must not see medical details of a patient. "manager" is a non-physician clinic
 // owner: booking and demographic data only, no diagnosis, notes, allergies or prescriptions.
@@ -34,6 +43,23 @@ export function redactPatientForRole<T extends object>(patient: T, role: string 
 
 export function canAccessFinance(role: string | null | undefined): boolean {
   return !!role && FINANCE_ROLES.includes(role);
+}
+
+/**
+ * Cash transaction status changes per role. The founding owner is owner-level;
+ * callers pass an effective role that already accounts for that.
+ *   - marking "paid" is collection (desk roles),
+ *   - marking "free" waives money (owner-level),
+ *   - reverting to "unpaid" voids a recorded payment or waiver (owner-level).
+ */
+export function canChangeCashStatus(
+  role: string | null | undefined,
+  _from: string,
+  to: string,
+): boolean {
+  if (to === "paid") return canCollectPayment(role);
+  if (to === "free" || to === "unpaid") return canAccessFinance(role);
+  return false;
 }
 
 // The dashboard summary carries monthly revenue and expenses. Other roles get
