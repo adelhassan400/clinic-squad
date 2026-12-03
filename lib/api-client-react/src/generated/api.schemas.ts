@@ -220,7 +220,7 @@ export interface Clinic {
   ownerId: string;
   status: ClinicStatus;
   subscriptionStatus: ClinicSubscriptionStatus;
-  trialEndDate: string;
+  trialEndDate: string | null;
   requestNumber?: string | null;
   subscriptionPlan?: string | null;
   createdAt: string;
@@ -316,7 +316,7 @@ export type AdminClinicDetailClinic = {
   status: string;
   subscriptionStatus: string;
   subscriptionPlan?: string | null;
-  trialEndDate: string;
+  trialEndDate: string | null;
   createdAt: string;
 };
 
@@ -405,7 +405,7 @@ export interface PendingClinic {
   specialty?: string | null;
   whatsappNumber?: string | null;
   createdAt: string;
-  trialEndDate: string;
+  trialEndDate: string | null;
   requestNumber?: string | null;
 }
 
