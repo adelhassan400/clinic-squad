@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { randomBytes, randomUUID } from "crypto";
-import { eq, desc, inArray, or } from "drizzle-orm";
+import { and, eq, desc, inArray, or } from "drizzle-orm";
 import { requireAuth, requireRole } from "../middlewares/auth.js";
 import { generateToken, hashToken } from "../lib/auth-security.js";
 import {
@@ -12,6 +12,8 @@ import {
   appointmentsTable,
   auditLogsTable,
   passwordResetTokensTable,
+  emailVerificationTokensTable,
+  invitationsTable,
 } from "@workspace/db";
 
 const router = Router();
@@ -383,6 +385,71 @@ router.post("/password-reset-link", async (req, res) => {
   const resetUrl = `${origin}/reset-password?token=${encodeURIComponent(plainToken)}`;
 
   return res.json({ email: user.email, resetUrl, expiresAt: expiresAt.toISOString() });
+});
+
+
+/**
+ * Generate an email verification link (superadmin only). Mail delivery is not
+ * configured, so links are delivered out of band through the support channel,
+ * exactly like password reset links, and every generation is audit-logged.
+ * Works for an existing unverified account or for a pending invitation (the
+ * invitee's email is confirmed before the invitation can be accepted). The
+ * link is returned once to the superadmin and never listed anywhere; only a
+ * SHA-256 hash is stored.
+ */
+router.post("/email-verification-link", async (req, res) => {
+  const email =
+    typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  if (!email) return res.status(400).json({ error: "Email is required" });
+
+  const user = (
+    await db.select().from(usersTable).where(eq(usersTable.email, email)).limit(1)
+  )[0];
+  if (user?.emailVerifiedAt) {
+    return res.status(409).json({ error: "Email is already verified" });
+  }
+
+  let invitation: { id: string } | undefined;
+  if (!user) {
+    invitation = (
+      await db
+        .select({ id: invitationsTable.id })
+        .from(invitationsTable)
+        .where(and(eq(invitationsTable.email, email), eq(invitationsTable.status, "pending")))
+        .limit(1)
+    )[0];
+    if (!invitation) {
+      return res
+        .status(404)
+        .json({ error: "No unverified account or pending invitation found for that email" });
+    }
+  }
+
+  const plainToken = randomBytes(32).toString("base64url");
+  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  await db.insert(emailVerificationTokensTable).values({
+    id: randomUUID(),
+    userId: user?.id ?? null,
+    invitationId: invitation?.id ?? null,
+    email,
+    tokenHash: hashToken(plainToken),
+    expiresAt,
+  });
+
+  await db.insert(auditLogsTable).values({
+    id: randomUUID(),
+    adminId: req.authUser!.id,
+    adminEmail: req.authUser!.email,
+    action: "GENERATE_EMAIL_VERIFICATION_LINK",
+    details: `Generated an email verification link for ${email}${user ? ` (user ${user.id})` : ` (invitation ${invitation!.id})`}`,
+  });
+
+  const origin =
+    (typeof req.headers.origin === "string" && req.headers.origin) ||
+    `${req.protocol}://${req.get("host") ?? ""}`;
+  const verifyUrl = `${origin}/verify-email?token=${encodeURIComponent(plainToken)}`;
+
+  return res.json({ email, verifyUrl, expiresAt: expiresAt.toISOString() });
 });
 
 router.post("/clinics/:clinicId/impersonate", async (req, res) => {

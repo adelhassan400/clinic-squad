@@ -22,19 +22,49 @@ export type InvitationStatus =
 
 export const InvitationStatus = {
   pending: "pending",
+  verified: "verified",
   accepted: "accepted",
   revoked: "revoked",
   expired: "expired",
 } as const;
 
+/**
+ * Pending invitation as listed for the clinic team. The raw invite token is never listed; it is returned once at creation (InvitationCreated) and only a hash is stored.
+ */
 export interface Invitation {
   id: string;
   clinicId: string;
   email: string;
   name: string;
   role: InvitationRole;
-  token: string;
   status: InvitationStatus;
+  invitedBy: string;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export type InvitationCreatedStatus =
+  (typeof InvitationCreatedStatus)[keyof typeof InvitationCreatedStatus];
+
+export const InvitationCreatedStatus = {
+  pending: "pending",
+  verified: "verified",
+  accepted: "accepted",
+  revoked: "revoked",
+  expired: "expired",
+} as const;
+
+/**
+ * Returned once when an invitation is created; the only place the raw invite token appears.
+ */
+export interface InvitationCreated {
+  id: string;
+  clinicId: string;
+  email: string;
+  name: string;
+  role: string;
+  token: string;
+  status: InvitationCreatedStatus;
   invitedBy: string;
   expiresAt: string;
   createdAt: string;
@@ -48,11 +78,24 @@ export const InvitationPublicRole = {
   nurse: "nurse",
 } as const;
 
+/**
+ * pending = email not confirmed yet, verified = ready to accept
+ */
+export type InvitationPublicStatus =
+  (typeof InvitationPublicStatus)[keyof typeof InvitationPublicStatus];
+
+export const InvitationPublicStatus = {
+  pending: "pending",
+  verified: "verified",
+} as const;
+
 export interface InvitationPublic {
   email: string;
   name: string;
   role: InvitationPublicRole;
   clinicName: string;
+  /** pending = email not confirmed yet, verified = ready to accept */
+  status?: InvitationPublicStatus;
   expiresAt: string;
 }
 
@@ -199,6 +242,26 @@ export interface RegisterResponse {
 
 export interface VerifyEmailBody {
   token: string;
+}
+
+export type VerifyEmailResponseStatus =
+  (typeof VerifyEmailResponseStatus)[keyof typeof VerifyEmailResponseStatus];
+
+export const VerifyEmailResponseStatus = {
+  verified: "verified",
+} as const;
+
+export type VerifyEmailResponseKind =
+  (typeof VerifyEmailResponseKind)[keyof typeof VerifyEmailResponseKind];
+
+export const VerifyEmailResponseKind = {
+  account: "account",
+  invitation: "invitation",
+} as const;
+
+export interface VerifyEmailResponse {
+  status: VerifyEmailResponseStatus;
+  kind: VerifyEmailResponseKind;
 }
 
 export interface ResendVerificationBody {
@@ -838,4 +901,14 @@ export type ListPrescriptionsParams = {
 
 export type GetFinanceSummaryParams = {
   year?: number;
+};
+
+export type GenerateEmailVerificationLinkBody = {
+  email: string;
+};
+
+export type GenerateEmailVerificationLink200 = {
+  email?: string;
+  verifyUrl?: string;
+  expiresAt?: string;
 };

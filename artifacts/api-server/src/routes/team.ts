@@ -1,3 +1,4 @@
+import { hashToken as hashInviteToken } from "../lib/auth-security.js";
 import { Router } from "express";
 import type { Request, Response, NextFunction } from "express";
 import { eq, and } from "drizzle-orm";
@@ -144,7 +145,8 @@ router.get("/invitations", requireTeamManager, async (req, res) => {
       email: i.email,
       name: i.name,
       role: i.role,
-      token: i.token,
+      // The raw invite token is never listed. It is shown exactly once, in the
+      // create response, and only a SHA-256 hash is stored afterwards.
       status: i.status,
       invitedBy: i.invitedBy,
       expiresAt: i.expiresAt.toISOString(),
@@ -206,30 +208,33 @@ router.post("/invitations", requireTeamManager, async (req, res) => {
   const expiresAt = new Date();
   expiresAt.setDate(expiresAt.getDate() + INVITE_TTL_DAYS);
 
+  // Hash-only storage: the raw token is returned once, below, and never
+  // persisted. Legacy rows may still carry a plaintext token until they expire.
   await db.insert(invitationsTable).values({
     id,
     clinicId: String(clinicId),
     email,
     name,
     role,
-    token,
+    token: null,
+    tokenHash: hashInviteToken(token),
     status: "pending",
     invitedBy: req.authUser!.id,
     expiresAt,
   });
 
-  const inv = (await db.select().from(invitationsTable).where(eq(invitationsTable.id, id)).limit(1))[0];
   return res.status(201).json({
-    id: inv.id,
-    clinicId: inv.clinicId,
-    email: inv.email,
-    name: inv.name,
-    role: inv.role,
-    token: inv.token,
-    status: inv.status,
-    invitedBy: inv.invitedBy,
-    expiresAt: inv.expiresAt.toISOString(),
-    createdAt: inv.createdAt.toISOString(),
+    id,
+    clinicId: String(clinicId),
+    email,
+    name,
+    role,
+    // Returned exactly once so the owner can share the link; not stored, never listed.
+    token,
+    status: "pending",
+    invitedBy: req.authUser!.id,
+    expiresAt: expiresAt.toISOString(),
+    createdAt: new Date().toISOString(),
   });
 });
 

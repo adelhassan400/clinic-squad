@@ -46,37 +46,8 @@ export const VerifyEmailBody = zod.object({
 });
 
 export const VerifyEmailResponse = zod.object({
-  user: zod.object({
-    id: zod.string(),
-    email: zod.string(),
-    role: zod.enum(["admin", "secretary", "nurse", "superadmin"]),
-    clinicId: zod.string(),
-    name: zod.string(),
-    specialty: zod.string().nullish(),
-    whatsappNumber: zod.string().nullish(),
-    isBlocked: zod.boolean(),
-    emailVerifiedAt: zod.coerce.date().nullish(),
-  }),
-  clinic: zod.object({
-    id: zod.string(),
-    name: zod.string(),
-    phone: zod.string().nullish(),
-    address: zod.string().nullish(),
-    ownerId: zod.string(),
-    status: zod.enum([
-      "pending",
-      "pending_approval",
-      "active",
-      "blocked",
-      "deleted",
-    ]),
-    subscriptionStatus: zod.enum(["trial", "basic", "premium", "expired"]),
-    trialEndDate: zod.coerce.date(),
-    requestNumber: zod.string().nullish(),
-    subscriptionPlan: zod.string().nullish(),
-    createdAt: zod.coerce.date(),
-  }),
-  token: zod.string(),
+  status: zod.enum(["verified"]),
+  kind: zod.enum(["account", "invitation"]),
 });
 
 /**
@@ -1206,6 +1177,19 @@ export const GetFinanceSummaryResponse = zod.object({
 });
 
 /**
+ * @summary Generate an email verification link (superadmin only, audit-logged, delivered out of band)
+ */
+export const GenerateEmailVerificationLinkBody = zod.object({
+  email: zod.string(),
+});
+
+export const GenerateEmailVerificationLinkResponse = zod.object({
+  email: zod.string().optional(),
+  verifyUrl: zod.string().optional(),
+  expiresAt: zod.coerce.date().optional(),
+});
+
+/**
  * @summary SuperAdmin - list all clinics
  */
 export const AdminListClinicsResponseItem = zod.object({
@@ -1342,18 +1326,21 @@ export const ListInvitationsParams = zod.object({
   clinicId: zod.coerce.string(),
 });
 
-export const ListInvitationsResponseItem = zod.object({
-  id: zod.string(),
-  clinicId: zod.string(),
-  email: zod.string(),
-  name: zod.string(),
-  role: zod.enum(["secretary", "nurse"]),
-  token: zod.string(),
-  status: zod.enum(["pending", "accepted", "revoked", "expired"]),
-  invitedBy: zod.string(),
-  expiresAt: zod.coerce.date(),
-  createdAt: zod.coerce.date(),
-});
+export const ListInvitationsResponseItem = zod
+  .object({
+    id: zod.string(),
+    clinicId: zod.string(),
+    email: zod.string(),
+    name: zod.string(),
+    role: zod.enum(["secretary", "nurse"]),
+    status: zod.enum(["pending", "verified", "accepted", "revoked", "expired"]),
+    invitedBy: zod.string(),
+    expiresAt: zod.coerce.date(),
+    createdAt: zod.coerce.date(),
+  })
+  .describe(
+    "Pending invitation as listed for the clinic team. The raw invite token is never listed; it is returned once at creation (InvitationCreated) and only a hash is stored.",
+  );
 export const ListInvitationsResponse = zod.array(ListInvitationsResponseItem);
 
 /**
@@ -1389,6 +1376,10 @@ export const GetInvitationResponse = zod.object({
   name: zod.string(),
   role: zod.enum(["secretary", "nurse"]),
   clinicName: zod.string(),
+  status: zod
+    .enum(["pending", "verified"])
+    .optional()
+    .describe("pending = email not confirmed yet, verified = ready to accept"),
   expiresAt: zod.coerce.date(),
 });
 
