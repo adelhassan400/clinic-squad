@@ -119,7 +119,7 @@ export function DashboardLayout({ children }: Props) {
           { href: "/settings", labelKey: "sidebar.settings", icon: Settings },
         ];
 
-  const trialDaysLeft = clinic?.subscriptionStatus === "trial"
+  const trialDaysLeft = clinic?.subscriptionStatus === "trial" && clinic.trialEndDate
     ? getTrialDaysLeft(clinic.trialEndDate)
     : null;
   const urgency = trialDaysLeft !== null ? getTrialUrgency(trialDaysLeft) : null;
