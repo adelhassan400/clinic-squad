@@ -108,9 +108,9 @@ router.get("/stats", async (req, res) => {
   for (const c of clinics) {
     byStatus[c.status] = (byStatus[c.status] ?? 0) + 1;
     bySub[c.subscriptionStatus] = (bySub[c.subscriptionStatus] ?? 0) + 1;
-    const trialEndDate = asDate(c.trialEndDate);
+    const trialEndDate = c.trialEndDate ? asDate(c.trialEndDate) : null;
     const createdAt = asDate(c.createdAt);
-    if (c.subscriptionStatus === "trial" && trialEndDate <= threeDaysFromNow && trialEndDate >= now) {
+    if (c.subscriptionStatus === "trial" && trialEndDate && trialEndDate <= threeDaysFromNow && trialEndDate >= now) {
       trialEndingSoon += 1;
     }
     if (createdAt >= sevenDaysAgo) newSignupsWeek += 1;
@@ -506,7 +506,7 @@ router.post("/clinics/:clinicId/impersonate", async (req, res) => {
       ownerId: clinic.ownerId,
       status: clinic.status,
       subscriptionStatus: clinic.subscriptionStatus,
-      trialEndDate: clinic.trialEndDate.toISOString(),
+      trialEndDate: clinic.trialEndDate ? clinic.trialEndDate.toISOString() : null,
       subscriptionPlan: clinic.subscriptionPlan,
       createdAt: clinic.createdAt.toISOString(),
     },
@@ -551,7 +551,7 @@ router.get("/clinics/:clinicId/detail", async (req, res) => {
       status: clinic.status,
       subscriptionStatus: clinic.subscriptionStatus,
       subscriptionPlan: clinic.subscriptionPlan,
-      trialEndDate: clinic.trialEndDate.toISOString(),
+      trialEndDate: clinic.trialEndDate ? clinic.trialEndDate.toISOString() : null,
       createdAt: clinic.createdAt.toISOString(),
     },
     owner: owner
@@ -627,7 +627,7 @@ router.get("/pending-clinics", async (_req, res) => {
       specialty: r.specialty,
       whatsappNumber: r.whatsappNumber,
       createdAt: r.createdAt.toISOString(),
-      trialEndDate: r.trialEndDate.toISOString(),
+      trialEndDate: r.trialEndDate ? r.trialEndDate.toISOString() : null,
     })),
   );
 });
@@ -676,8 +676,12 @@ router.post("/clinics/:clinicId/activate", async (req, res) => {
   const clinic = (await db.select().from(clinicsTable).where(eq(clinicsTable.id, clinicId)).limit(1))[0];
   if (!clinic) return res.status(404).json({ error: "Clinic not found" });
 
+  // Trial clock starts here, not at registration: pending clinics carry a
+  // NULL trial_end_date. Only set it when it is still NULL so re-activating a
+  // previously active clinic never silently extends its trial.
+  const trialEndDate = clinic.trialEndDate ?? new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
   const updated = (await db.update(clinicsTable)
-    .set({ status: "active" })
+    .set({ status: "active", trialEndDate })
     .where(eq(clinicsTable.id, clinicId))
     .returning())[0];
   if (!updated) return res.status(404).json({ error: "Clinic not found" });
@@ -692,7 +696,7 @@ router.post("/clinics/:clinicId/activate", async (req, res) => {
 
   return res.json({
     id: updated.id, requestNumber: updated.requestNumber ?? null, name: updated.name, ownerId: updated.ownerId, status: updated.status,
-    subscriptionStatus: updated.subscriptionStatus, trialEndDate: updated.trialEndDate.toISOString(),
+    subscriptionStatus: updated.subscriptionStatus, trialEndDate: updated.trialEndDate ? updated.trialEndDate.toISOString() : null,
     subscriptionPlan: updated.subscriptionPlan, createdAt: updated.createdAt.toISOString(),
   });
 });
@@ -717,7 +721,7 @@ router.post("/clinics/:clinicId/deactivate", async (req, res) => {
 
   return res.json({
     id: updated.id, requestNumber: updated.requestNumber ?? null, name: updated.name, ownerId: updated.ownerId, status: updated.status,
-    subscriptionStatus: updated.subscriptionStatus, trialEndDate: updated.trialEndDate.toISOString(),
+    subscriptionStatus: updated.subscriptionStatus, trialEndDate: updated.trialEndDate ? updated.trialEndDate.toISOString() : null,
     subscriptionPlan: updated.subscriptionPlan, createdAt: updated.createdAt.toISOString(),
   });
 });
@@ -738,7 +742,7 @@ router.post("/clinics/:clinicId/block", async (req, res) => {
   });
   return res.json({
     id: clinic.id, requestNumber: clinic.requestNumber ?? null, name: clinic.name, ownerId: clinic.ownerId, status: clinic.status,
-    subscriptionStatus: clinic.subscriptionStatus, trialEndDate: clinic.trialEndDate.toISOString(),
+    subscriptionStatus: clinic.subscriptionStatus, trialEndDate: clinic.trialEndDate ? clinic.trialEndDate.toISOString() : null,
     subscriptionPlan: clinic.subscriptionPlan, createdAt: clinic.createdAt.toISOString(),
   });
 });
