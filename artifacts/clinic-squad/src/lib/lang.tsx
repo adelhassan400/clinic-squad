@@ -785,6 +785,7 @@ const translations: Record<string, Record<Lang, string>> = {
   "platformClinicManagement.controlSubtitle": { en: "Use these actions for support and account administration.", ar: "استخدم هذه الإجراءات للدعم وإدارة الحساب." },
   "platformClinicManagement.subscription": { en: "Subscription", ar: "الاشتراك" },
   "platformClinicManagement.trialEnds": { en: "Trial ends", ar: "تنتهي التجربة" },
+  "platformClinicManagement.trialStartsOnActivation": { en: "Starts on activation", ar: "تبدأ عند التفعيل" },
   "platformClinicManagement.activate": { en: "Activate clinic", ar: "تفعيل العيادة" },
   "platformClinicManagement.deactivate": { en: "Deactivate clinic", ar: "إلغاء تفعيل العيادة" },
   "platformClinicManagement.deactivateConfirm": { en: "Deactivate this clinic? Its access will be paused, but all patient records and history will be preserved.", ar: "هل تريد إلغاء تفعيل هذه العيادة؟ سيتم إيقاف الوصول مع الحفاظ على جميع سجلات المرضى والتاريخ." },
