@@ -2,7 +2,8 @@
  * Security tests for versioned visit pricing.
  *
  * Locks in the approved pricing rules:
- *   - writing prices is owner-level only; reading/resolving works for the desk;
+ *   - writing prices and reading the price history are owner-level only;
+ *     resolving the current price works for the desk;
  *   - a visit with no configured price is price_not_configured (NULL amount,
  *     no auto zero ledger row) and checkout without an amount stays blocked;
  *   - setting a price re-prices open visits waiting on one;
@@ -108,7 +109,7 @@ after(() => {
   server?.kill();
 });
 
-test("writing prices is owner-level only; resolving works for the desk", async () => {
+test("writing prices and history are owner-level only; resolving works for the desk", async () => {
   const owner = await registerClinic("prices-acl");
   const secretary = addStaff(owner.clinicId, "secretary");
 
@@ -143,6 +144,19 @@ test("writing prices is owner-level only; resolving works for the desk", async (
   assert.equal(missing.status, 200);
   assert.equal(missing.json.configured, false);
   assert.equal(missing.json.price, null);
+
+  const historyDenied = await api(`/clinics/${owner.clinicId}/prices`, {
+    token: secretary.token,
+  });
+  assert.equal(historyDenied.status, 403, "desk roles cannot read the price history");
+
+  const history = await api(`/clinics/${owner.clinicId}/prices`, {
+    token: owner.token,
+  });
+  assert.equal(history.status, 200);
+  assert.ok(Array.isArray(history.json), "owner can read the price history");
+  assert.equal(history.json.length, 1);
+  assert.equal(Number(history.json[0].amount), 150);
 });
 
 test("unpriced visits are price_not_configured and re-priced when a price appears", async () => {
