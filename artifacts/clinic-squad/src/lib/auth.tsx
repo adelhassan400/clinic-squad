@@ -22,7 +22,7 @@ export interface AuthClinic {
   ownerId: string;
   status: "pending" | "pending_approval" | "active" | "blocked" | "deactivated" | "deleted";
   subscriptionStatus: "trial" | "basic" | "premium" | "expired";
-  trialEndDate: string;
+  trialEndDate: string | null;
   subscriptionPlan: string | null;
   createdAt: string;
 }

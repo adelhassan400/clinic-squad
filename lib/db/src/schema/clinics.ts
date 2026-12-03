@@ -11,7 +11,7 @@ export const clinicsTable = pgTable("clinics", {
   ownerId: text("owner_id").notNull(),
   status: text("status").notNull().default("pending"),
   subscriptionStatus: text("subscription_status").notNull().default("trial"),
-  trialEndDate: timestamp("trial_end_date", { withTimezone: true }).notNull(),
+  trialEndDate: timestamp("trial_end_date", { withTimezone: true }),
   subscriptionPlan: text("subscription_plan"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),

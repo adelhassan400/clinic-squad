@@ -111,13 +111,12 @@ router.post("/register", async (req, res) => {
   const clinicId = randomUUID();
   const userId = randomUUID();
   const requestNumber = await createRequestNumber();
-  const trialEndDate = new Date();
-  trialEndDate.setDate(trialEndDate.getDate() + 15);
   const now = new Date();
 
   // Hybrid trial flow: every new clinic starts in pending_approval until an
-  // admin manually flips clinics.status to "active" in the database. The user
-  // is logged in immediately so the frontend can route them to the
+  // admin activates it from the platform clinics page. The 15-day trial clock
+  // starts at activation, not registration, so trialEndDate stays NULL here.
+  // The user is logged in immediately so the frontend can route them to the
   // /pending-activation page.
   await db.insert(clinicsTable).values({
     id: clinicId,
@@ -126,7 +125,7 @@ router.post("/register", async (req, res) => {
     ownerId: userId,
     status: "pending_approval",
     subscriptionStatus: "trial",
-    trialEndDate,
+    trialEndDate: null,
     subscriptionPlan: null,
   });
 
@@ -161,7 +160,7 @@ router.post("/register", async (req, res) => {
     ownerId: userId,
     status: "pending_approval",
     subscriptionStatus: "trial",
-    trialEndDate: trialEndDate.toISOString(),
+    trialEndDate: null,
     subscriptionPlan: null,
     createdAt: now.toISOString(),
   };
@@ -294,7 +293,7 @@ router.post("/login", async (req, res) => {
     const clinics = await db.select().from(clinicsTable).where(eq(clinicsTable.id, user.clinicId)).limit(1);
     clinic = clinics[0];
     
-    if (clinic && clinic.subscriptionStatus === "trial" && new Date() > clinic.trialEndDate) {
+    if (clinic && clinic.subscriptionStatus === "trial" && clinic.trialEndDate && new Date() > clinic.trialEndDate) {
       await db.update(clinicsTable).set({ subscriptionStatus: "expired" }).where(eq(clinicsTable.id, clinic.id));
       clinic.subscriptionStatus = "expired";
     }
@@ -314,7 +313,7 @@ router.post("/login", async (req, res) => {
     ownerId: clinic.ownerId,
     status: clinic.status,
     subscriptionStatus: clinic.subscriptionStatus,
-    trialEndDate: clinic.trialEndDate.toISOString(),
+    trialEndDate: clinic.trialEndDate ? clinic.trialEndDate.toISOString() : null,
     subscriptionPlan: clinic.subscriptionPlan,
     createdAt: clinic.createdAt.toISOString(),
   } : null;

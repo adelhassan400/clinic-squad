@@ -139,7 +139,7 @@ export default function SettingsPage() {
     }
   }
 
-  const trialDaysLeft = clinic?.subscriptionStatus === "trial"
+  const trialDaysLeft = clinic?.subscriptionStatus === "trial" && clinic.trialEndDate
     ? getTrialDaysLeft(clinic.trialEndDate)
     : null;
 

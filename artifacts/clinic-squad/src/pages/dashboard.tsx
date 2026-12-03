@@ -197,7 +197,7 @@ export default function DashboardPage() {
   };
 
   const trialDaysLeft =
-    clinic?.subscriptionStatus === "trial"
+    clinic?.subscriptionStatus === "trial" && clinic.trialEndDate
       ? getTrialDaysLeft(clinic.trialEndDate)
       : null;
   const urgency =

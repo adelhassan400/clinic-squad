@@ -19,7 +19,7 @@ database.exec(`
     owner_id TEXT NOT NULL,
     status TEXT NOT NULL,
     subscription_status TEXT NOT NULL,
-    trial_end_date TEXT NOT NULL,
+    trial_end_date TEXT,
     subscription_plan TEXT,
     created_at TEXT NOT NULL
   );

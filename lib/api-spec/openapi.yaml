@@ -1585,7 +1585,7 @@ components:
             status: { type: string }
             subscriptionStatus: { type: string }
             subscriptionPlan: { type: string, nullable: true }
-            trialEndDate: { type: string, format: date-time }
+            trialEndDate: { type: string, format: date-time, nullable: true }
             createdAt: { type: string, format: date-time }
           required: [id, name, ownerId, status, subscriptionStatus, trialEndDate, createdAt]
         owner:
@@ -1726,6 +1726,7 @@ components:
         trialEndDate:
           type: string
           format: date-time
+          nullable: true
         requestNumber:
           type: string
           nullable: true
@@ -1755,6 +1756,7 @@ components:
         trialEndDate:
           type: string
           format: date-time
+          nullable: true
         requestNumber:
           type: string
           nullable: true
