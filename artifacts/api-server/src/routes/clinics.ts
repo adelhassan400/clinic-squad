@@ -33,7 +33,7 @@ function serializeClinic(clinic: typeof clinicsTable.$inferSelect) {
     ownerId: clinic.ownerId,
     status: clinic.status,
     subscriptionStatus: clinic.subscriptionStatus,
-    trialEndDate: clinic.trialEndDate.toISOString(),
+    trialEndDate: clinic.trialEndDate ? clinic.trialEndDate.toISOString() : null,
     subscriptionPlan: clinic.subscriptionPlan,
     createdAt: clinic.createdAt.toISOString(),
   };
@@ -46,7 +46,7 @@ router.get("/:clinicId", async (req, res) => {
   if (!clinic) return res.status(404).json({ error: "Clinic not found" });
 
   // Auto-update trial expiry
-  if (clinic.subscriptionStatus === "trial" && new Date() > clinic.trialEndDate) {
+  if (clinic.subscriptionStatus === "trial" && clinic.trialEndDate && new Date() > clinic.trialEndDate) {
     await db.update(clinicsTable).set({ subscriptionStatus: "expired" }).where(eq(clinicsTable.id, clinicId));
     clinic.subscriptionStatus = "expired";
   }
@@ -229,7 +229,7 @@ router.get("/:clinicId/dashboard", async (req, res) => {
     .reduce((sum, f) => sum + parseFloat(f.amount), 0);
 
   let trialDaysLeft: number | null = null;
-  if (clinic.subscriptionStatus === "trial") {
+  if (clinic.subscriptionStatus === "trial" && clinic.trialEndDate) {
     trialDaysLeft = Math.max(0, Math.ceil((clinic.trialEndDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
   }
 
