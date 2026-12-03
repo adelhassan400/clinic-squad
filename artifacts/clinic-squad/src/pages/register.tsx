@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { Shield, Eye, EyeOff, Loader2, CheckCircle } from "lucide-react";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { WhatsAppSupportButton } from "@/components/WhatsAppSupportButton";
 import { useLang } from "@/lib/lang";
 
 const schema = z.object({
@@ -249,6 +250,8 @@ export default function RegisterPage() {
           </p>
         </div>
       </div>
+
+      <WhatsAppSupportButton />
     </div>
   );
 }
