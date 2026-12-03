@@ -10,6 +10,9 @@
  *   converted to `20XXXXXXXXXX` (Egypt country code).
  * - Numbers already in international form (`+20...` or `00...`) are kept.
  */
+/** ClinicSquad support line (also used on legal, subscription-expired and pending-activation). */
+export const SUPPORT_WHATSAPP = "201009360198";
+
 export function sanitizePhone(raw: string): string {
   if (!raw) return "";
   let p = raw.replace(/[^\d+]/g, "");
