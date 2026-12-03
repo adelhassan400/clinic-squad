@@ -173,7 +173,7 @@ router.post("/:token/accept", async (req, res) => {
     ownerId: clinic.ownerId,
     status: clinic.status,
     subscriptionStatus: clinic.subscriptionStatus,
-    trialEndDate: clinic.trialEndDate.toISOString(),
+    trialEndDate: clinic.trialEndDate ? clinic.trialEndDate.toISOString() : null,
     subscriptionPlan: clinic.subscriptionPlan,
     createdAt: clinic.createdAt.toISOString(),
   };
