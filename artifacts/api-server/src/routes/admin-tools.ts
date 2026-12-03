@@ -213,11 +213,11 @@ router.post("/clinics/:clinicId/extend-trial", async (req, res) => {
   if (!Number.isInteger(days) || days < 1 || days > 90) return res.status(400).json({ error: "Days must be between 1 and 90" });
   const clinic = (await db.select().from(clinicsTable).where(eq(clinicsTable.id, req.params.clinicId)).limit(1))[0];
   if (!clinic) return res.status(404).json({ error: "Clinic not found" });
-  const base = clinic.trialEndDate > new Date() ? clinic.trialEndDate : new Date();
+  const base = clinic.trialEndDate && clinic.trialEndDate > new Date() ? clinic.trialEndDate : new Date();
   const trialEndDate = new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
   const updated = (await db.update(clinicsTable).set({ trialEndDate, subscriptionStatus: "trial" }).where(eq(clinicsTable.id, clinic.id)).returning())[0];
   await writeAudit(req, "EXTEND_TRIAL", `Extended trial for ${clinic.name} by ${days} days`);
-  return res.json({ id: updated.id, trialEndDate: updated.trialEndDate.toISOString(), subscriptionStatus: updated.subscriptionStatus });
+  return res.json({ id: updated.id, trialEndDate: updated.trialEndDate ? updated.trialEndDate.toISOString() : null, subscriptionStatus: updated.subscriptionStatus });
 });
 
 export default router;
