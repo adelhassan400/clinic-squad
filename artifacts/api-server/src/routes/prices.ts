@@ -13,10 +13,10 @@ import { canAccessFinance } from "../lib/access-policy.js";
 import { resolveVisitPrice } from "../lib/visit-prices.js";
 
 /**
- * Versioned visit prices. Any clinic member can read prices and resolve the
- * current one (the desk needs it at check-in); only owner-level roles write.
- * Prices are append-only: there is no update or delete route, so the price a
- * past visit was charged under never changes.
+ * Versioned visit prices. Reading the price history is owner-level only. Any
+ * clinic member can resolve the current price (the desk needs it at check-in).
+ * Only owner-level roles write. Prices are append-only: there is no update or
+ * delete route, so the price a past visit was charged under never changes.
  */
 const router = Router({ mergeParams: true });
 router.use(requireClinicAccess);
@@ -38,6 +38,7 @@ async function requireOwnerLevel(req: any, res: any): Promise<boolean> {
 }
 
 router.get("/", async (req: any, res) => {
+  if (!(await requireOwnerLevel(req, res))) return;
   const clinicId = String(req.params.clinicId);
   const rows = await db
     .select()
