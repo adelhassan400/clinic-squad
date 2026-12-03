@@ -3,18 +3,18 @@ import { useLocation } from "wouter";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/lang";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { WhatsAppSupportButton } from "@/components/WhatsAppSupportButton";
 import { Button } from "@/components/ui/button";
+import { SUPPORT_WHATSAPP, whatsappUrl } from "@/lib/whatsapp";
 import { Shield, Clock, MessageCircle, CheckCircle, LogOut, Loader2 } from "lucide-react";
 
-const SUPPORT_WHATSAPP = "201009360198";
-
-function buildWhatsappUrl(name: string | undefined, requestNumber: string | null | undefined, t: (k: string) => string): string {
+function buildWhatsappMessage(name: string | undefined, requestNumber: string | null | undefined): string {
   const safeName = (name ?? "").trim() || "there";
   const safeRequestNumber = (requestNumber ?? "").trim() || "not available";
-  const text =
+  return (
     `Hello, I want to activate my 15-day free trial for ClinicSquad. ` +
-    `Request Number: ${safeRequestNumber}. My Name: ${safeName}`;
-  return `https://wa.me/${SUPPORT_WHATSAPP}?text=${encodeURIComponent(text)}`;
+    `Request Number: ${safeRequestNumber}. My Name: ${safeName}`
+  );
 }
 
 export default function PendingActivationPage() {
@@ -45,7 +45,8 @@ export default function PendingActivationPage() {
     );
   }
 
-  const whatsappUrl = buildWhatsappUrl(user.name, clinic.requestNumber, t);
+  const whatsappMessage = buildWhatsappMessage(user.name, clinic.requestNumber);
+  const whatsappActivateUrl = whatsappUrl(SUPPORT_WHATSAPP, whatsappMessage);
 
   return (
     <div className="min-h-screen bg-background flex flex-col">
@@ -128,7 +129,7 @@ export default function PendingActivationPage() {
               </div>
 
               <a
-                href={whatsappUrl}
+                href={whatsappActivateUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 data-testid="link-whatsapp-activate"
@@ -167,6 +168,8 @@ export default function PendingActivationPage() {
           </p>
         </div>
       </main>
+
+      <WhatsAppSupportButton message={whatsappMessage} />
     </div>
   );
 }
