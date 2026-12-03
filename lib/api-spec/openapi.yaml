@@ -682,6 +682,82 @@ paths:
         "204":
           description: Deleted
 
+  /clinics/{clinicId}/prices:
+    get:
+      operationId: listPrices
+      tags: [prices]
+      summary: List versioned visit prices
+      parameters:
+        - in: path
+          name: clinicId
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: All price versions, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ClinicVisitPrice"
+    post:
+      operationId: createPrice
+      tags: [prices]
+      summary: Add a price version (owner-level only, append-only)
+      parameters:
+        - in: path
+          name: clinicId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePriceBody"
+      responses:
+        "201":
+          description: Price version created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClinicVisitPrice"
+        "403":
+          description: Not owner-level
+        "409":
+          description: Same visit type, doctor and effective time already exists
+
+  /clinics/{clinicId}/prices/resolve:
+    get:
+      operationId: resolvePrice
+      tags: [prices]
+      summary: Resolve the current price for a visit type and optional doctor
+      parameters:
+        - in: path
+          name: clinicId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: visitType
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: doctorId
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The resolved price, or configured=false when none exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResolvePriceResponse"
+
   /clinics/{clinicId}/finances:
     get:
       operationId: listFinances
@@ -1803,6 +1879,16 @@ components:
         status:
           type: string
           enum: [registered, waiting, in-progress, completed]
+        paymentStatus:
+          type: string
+          enum: [paid, unpaid, free, price_not_configured]
+        paymentAmount:
+          type: string
+          nullable: true
+          description: Decimal string; NULL when no price is configured (never an invented zero).
+        paymentMethod:
+          type: string
+          nullable: true
         diagnosis:
           type: string
           nullable: true
@@ -2008,6 +2094,10 @@ components:
         fee:
           type: number
           nullable: true
+        priceId:
+          type: string
+          nullable: true
+          description: The clinic_visit_prices row the fee was resolved from at check-in; NULL when no price was configured.
         createdAt:
           type: string
           format: date-time
@@ -2050,6 +2140,64 @@ components:
         fee:
           type: number
           nullable: true
+
+    ClinicVisitPrice:
+      type: object
+      properties:
+        id:
+          type: string
+        clinicId:
+          type: string
+        visitType:
+          type: string
+        doctorId:
+          type: string
+          nullable: true
+          description: NULL means the clinic-wide price for that visit type.
+        amount:
+          type: string
+          description: Decimal string, e.g. "250.00".
+        currency:
+          type: string
+        effectiveFrom:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+      required: [id, clinicId, visitType, amount, currency, effectiveFrom, createdBy, createdAt]
+
+    CreatePriceBody:
+      type: object
+      properties:
+        visitType:
+          type: string
+        doctorId:
+          type: string
+          nullable: true
+        amount:
+          type: number
+          minimum: 0
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+        effectiveFrom:
+          type: string
+          format: date-time
+      required: [visitType, amount]
+
+    ResolvePriceResponse:
+      type: object
+      properties:
+        configured:
+          type: boolean
+        price:
+          $ref: "#/components/schemas/ClinicVisitPrice"
+          nullable: true
+      required: [configured, price]
 
     AppointmentList:
       type: object

@@ -426,6 +426,16 @@ export const ListPatientsResponse = zod.object({
         .enum(["New Consultation", "Follow-up", "Re-exam", "Emergency"])
         .nullish(),
       status: zod.enum(["registered", "waiting", "in-progress", "completed"]),
+      paymentStatus: zod
+        .enum(["paid", "unpaid", "free", "price_not_configured"])
+        .optional(),
+      paymentAmount: zod
+        .string()
+        .nullish()
+        .describe(
+          "Decimal string; NULL when no price is configured (never an invented zero).",
+        ),
+      paymentMethod: zod.string().nullish(),
       diagnosis: zod.string().nullish(),
       clinicalNotes: zod.string().nullish(),
       chronicConditions: zod.string().nullish(),
@@ -486,6 +496,16 @@ export const GetPatientResponse = zod.object({
     .enum(["New Consultation", "Follow-up", "Re-exam", "Emergency"])
     .nullish(),
   status: zod.enum(["registered", "waiting", "in-progress", "completed"]),
+  paymentStatus: zod
+    .enum(["paid", "unpaid", "free", "price_not_configured"])
+    .optional(),
+  paymentAmount: zod
+    .string()
+    .nullish()
+    .describe(
+      "Decimal string; NULL when no price is configured (never an invented zero).",
+    ),
+  paymentMethod: zod.string().nullish(),
   diagnosis: zod.string().nullish(),
   clinicalNotes: zod.string().nullish(),
   chronicConditions: zod.string().nullish(),
@@ -534,6 +554,16 @@ export const UpdatePatientResponse = zod.object({
     .enum(["New Consultation", "Follow-up", "Re-exam", "Emergency"])
     .nullish(),
   status: zod.enum(["registered", "waiting", "in-progress", "completed"]),
+  paymentStatus: zod
+    .enum(["paid", "unpaid", "free", "price_not_configured"])
+    .optional(),
+  paymentAmount: zod
+    .string()
+    .nullish()
+    .describe(
+      "Decimal string; NULL when no price is configured (never an invented zero).",
+    ),
+  paymentMethod: zod.string().nullish(),
   diagnosis: zod.string().nullish(),
   clinicalNotes: zod.string().nullish(),
   chronicConditions: zod.string().nullish(),
@@ -611,6 +641,16 @@ export const PatchPatientResponse = zod.object({
     .enum(["New Consultation", "Follow-up", "Re-exam", "Emergency"])
     .nullish(),
   status: zod.enum(["registered", "waiting", "in-progress", "completed"]),
+  paymentStatus: zod
+    .enum(["paid", "unpaid", "free", "price_not_configured"])
+    .optional(),
+  paymentAmount: zod
+    .string()
+    .nullish()
+    .describe(
+      "Decimal string; NULL when no price is configured (never an invented zero).",
+    ),
+  paymentMethod: zod.string().nullish(),
   diagnosis: zod.string().nullish(),
   clinicalNotes: zod.string().nullish(),
   chronicConditions: zod.string().nullish(),
@@ -730,6 +770,12 @@ export const ListAppointmentsResponse = zod.object({
       type: zod.string(),
       notes: zod.string().nullish(),
       fee: zod.number().nullish(),
+      priceId: zod
+        .string()
+        .nullish()
+        .describe(
+          "The clinic_visit_prices row the fee was resolved from at check-in; NULL when no price was configured.",
+        ),
       createdAt: zod.coerce.date(),
     }),
   ),
@@ -795,6 +841,12 @@ export const UpdateAppointmentResponse = zod.object({
   type: zod.string(),
   notes: zod.string().nullish(),
   fee: zod.number().nullish(),
+  priceId: zod
+    .string()
+    .nullish()
+    .describe(
+      "The clinic_visit_prices row the fee was resolved from at check-in; NULL when no price was configured.",
+    ),
   createdAt: zod.coerce.date(),
 });
 
@@ -804,6 +856,85 @@ export const UpdateAppointmentResponse = zod.object({
 export const DeleteAppointmentParams = zod.object({
   clinicId: zod.coerce.string(),
   appointmentId: zod.coerce.string(),
+});
+
+/**
+ * @summary List versioned visit prices
+ */
+export const ListPricesParams = zod.object({
+  clinicId: zod.coerce.string(),
+});
+
+export const ListPricesResponseItem = zod.object({
+  id: zod.string(),
+  clinicId: zod.string(),
+  visitType: zod.string(),
+  doctorId: zod
+    .string()
+    .nullish()
+    .describe("NULL means the clinic-wide price for that visit type."),
+  amount: zod.string().describe('Decimal string, e.g. \"250.00\".'),
+  currency: zod.string(),
+  effectiveFrom: zod.coerce.date(),
+  createdBy: zod.string(),
+  createdAt: zod.coerce.date(),
+});
+export const ListPricesResponse = zod.array(ListPricesResponseItem);
+
+/**
+ * @summary Add a price version (owner-level only, append-only)
+ */
+export const CreatePriceParams = zod.object({
+  clinicId: zod.coerce.string(),
+});
+
+export const createPriceBodyAmountMin = 0;
+
+export const createPriceBodyCurrencyMin = 3;
+export const createPriceBodyCurrencyMax = 3;
+
+export const CreatePriceBody = zod.object({
+  visitType: zod.string(),
+  doctorId: zod.string().nullish(),
+  amount: zod.number().min(createPriceBodyAmountMin),
+  currency: zod
+    .string()
+    .min(createPriceBodyCurrencyMin)
+    .max(createPriceBodyCurrencyMax)
+    .optional(),
+  effectiveFrom: zod.coerce.date().optional(),
+});
+
+/**
+ * @summary Resolve the current price for a visit type and optional doctor
+ */
+export const ResolvePriceParams = zod.object({
+  clinicId: zod.coerce.string(),
+});
+
+export const ResolvePriceQueryParams = zod.object({
+  visitType: zod.coerce.string(),
+  doctorId: zod.coerce.string().optional(),
+});
+
+export const ResolvePriceResponse = zod.object({
+  configured: zod.boolean(),
+  price: zod
+    .object({
+      id: zod.string(),
+      clinicId: zod.string(),
+      visitType: zod.string(),
+      doctorId: zod
+        .string()
+        .nullish()
+        .describe("NULL means the clinic-wide price for that visit type."),
+      amount: zod.string().describe('Decimal string, e.g. \"250.00\".'),
+      currency: zod.string(),
+      effectiveFrom: zod.coerce.date(),
+      createdBy: zod.string(),
+      createdAt: zod.coerce.date(),
+    })
+    .nullable(),
 });
 
 /**
@@ -1009,6 +1140,12 @@ export const GetTodayAppointmentsResponseItem = zod.object({
   type: zod.string(),
   notes: zod.string().nullish(),
   fee: zod.number().nullish(),
+  priceId: zod
+    .string()
+    .nullish()
+    .describe(
+      "The clinic_visit_prices row the fee was resolved from at check-in; NULL when no price was configured.",
+    ),
   createdAt: zod.coerce.date(),
 });
 export const GetTodayAppointmentsResponse = zod.array(

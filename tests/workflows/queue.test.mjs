@@ -100,6 +100,10 @@ before(async () => {
   clinic = sql(`select clinic_id from users where id='${owner.userId}'`);
   // New clinics start pending_approval; activate directly for the test run.
   sql(`update clinics set status='active' where id='${clinic}'`);
+  // Versioned prices make walk-in check-ins resolvable (no zero invention).
+  sql(`insert into clinic_visit_prices(id,clinic_id,visit_type,doctor_id,amount,currency,effective_from,created_by) values
+    ('${clinic}-qp-1','${clinic}','New Consultation',null,'300.00','EGP',now(),'${owner.userId}'),
+    ('${clinic}-qp-2','${clinic}','Follow-up',null,'80.00','EGP',now(),'${owner.userId}') on conflict do nothing`);
 });
 
 after(() => {

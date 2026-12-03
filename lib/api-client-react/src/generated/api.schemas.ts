@@ -500,6 +500,16 @@ export const PatientStatus = {
   completed: "completed",
 } as const;
 
+export type PatientPaymentStatus =
+  (typeof PatientPaymentStatus)[keyof typeof PatientPaymentStatus];
+
+export const PatientPaymentStatus = {
+  paid: "paid",
+  unpaid: "unpaid",
+  free: "free",
+  price_not_configured: "price_not_configured",
+} as const;
+
 export interface Patient {
   checkedInAt?: string | null;
   activeAppointmentId?: string | null;
@@ -515,6 +525,10 @@ export interface Patient {
   notes?: string | null;
   visitType?: PatientVisitType;
   status: PatientStatus;
+  paymentStatus?: PatientPaymentStatus;
+  /** Decimal string; NULL when no price is configured (never an invented zero). */
+  paymentAmount?: string | null;
+  paymentMethod?: string | null;
   diagnosis?: string | null;
   clinicalNotes?: string | null;
   chronicConditions?: string | null;
@@ -660,6 +674,8 @@ export interface Appointment {
   type: string;
   notes?: string | null;
   fee?: number | null;
+  /** The clinic_visit_prices row the fee was resolved from at check-in; NULL when no price was configured. */
+  priceId?: string | null;
   createdAt: string;
 }
 
@@ -689,6 +705,38 @@ export interface UpdateAppointmentBody {
   time?: string;
   notes?: string | null;
   fee?: number | null;
+}
+
+export interface ClinicVisitPrice {
+  id: string;
+  clinicId: string;
+  visitType: string;
+  /** NULL means the clinic-wide price for that visit type. */
+  doctorId?: string | null;
+  /** Decimal string, e.g. "250.00". */
+  amount: string;
+  currency: string;
+  effectiveFrom: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface CreatePriceBody {
+  visitType: string;
+  doctorId?: string | null;
+  /** @minimum 0 */
+  amount: number;
+  /**
+   * @minLength 3
+   * @maxLength 3
+   */
+  currency?: string;
+  effectiveFrom?: string;
+}
+
+export interface ResolvePriceResponse {
+  configured: boolean;
+  price: ClinicVisitPrice | null;
 }
 
 export interface AppointmentList {
@@ -826,6 +874,11 @@ export const ListAppointmentsStatus = {
   cancelled: "cancelled",
   no_show: "no_show",
 } as const;
+
+export type ResolvePriceParams = {
+  visitType: string;
+  doctorId?: string;
+};
 
 export type ListFinancesParams = {
   type?: ListFinancesType;

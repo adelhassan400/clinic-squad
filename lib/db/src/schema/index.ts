@@ -4,6 +4,7 @@ export * from "./subscriptions.js";
 export * from "./patients.js";
 export * from "./lab-results.js";
 export * from "./appointments.js";
+export * from "./clinic-visit-prices.js";
 export * from "./finances.js";
 export * from "./cash-transactions.js";
 export * from "./invitations.js";
