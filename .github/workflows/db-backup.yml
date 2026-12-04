@@ -13,6 +13,13 @@ name: Daily Database Backup
 #      (it asks for the passphrase)
 #   3. gunzip backup.sql.gz
 #   4. psql "$EMPTY_DATABASE_URL" -f backup.sql   (restore into a new, empty database)
+#
+# Or do steps 2-4 and a comparison in one go (see docs/backup-restore.md):
+#   BACKUP_PASSPHRASE=... bash scripts/db-restore-verify.sh FILE.sql.gz.enc "$EMPTY_DATABASE_URL"
+#
+# Every run also restores the fresh dump into a throwaway PostgreSQL container
+# inside the job (the "Restore drill" step) and fails if the restore fails or the
+# schema differs, so a backup that cannot be restored turns the run red.
 
 on:
   schedule:
@@ -30,7 +37,20 @@ jobs:
   backup:
     name: Backup Neon PostgreSQL (encrypted)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+
+    services:
+      restore-target:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: restore
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
 
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -38,6 +58,9 @@ jobs:
       PG_VERSION: '17'
 
     steps:
+      - name: Check out the restore script
+        uses: actions/checkout@v4
+
       - name: Check required secrets
         shell: bash
         run: |
@@ -77,3 +100,16 @@ jobs:
           path: ${{ env.BACKUP_FILE }}
           retention-days: 30
           if-no-files-found: error
+
+      # Runs after the upload, so a failed drill never costs us the backup itself.
+      # The drill restores into a container that is destroyed when the job ends.
+      # STRICT=0: production keeps changing after the dump, so row differences are
+      # reported as warnings; a restore error or a schema difference still fails.
+      - name: Restore drill (throwaway database inside this job)
+        shell: bash
+        run: |
+          set -euo pipefail
+          TARGET_ADMIN="postgresql://postgres:restore@localhost:5432/postgres"
+          psql "$TARGET_ADMIN" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE restore_drill'
+          STRICT=0 bash scripts/db-restore-verify.sh "$BACKUP_FILE" \
+            "postgresql://postgres:restore@localhost:5432/restore_drill" "$DATABASE_URL"
