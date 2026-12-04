@@ -25,6 +25,9 @@ export const patientsTable = pgTable("patients", {
   paymentReceivedAt: timestamp("payment_received_at", { withTimezone: true }),
   checkedInAt: timestamp("checked_in_at", { withTimezone: true }),
   activeAppointmentId: text("active_appointment_id"),
+  // The current visit, used to tie the cash ledger row to this arrival only
+  // (one payment per visit, audit A1). A new id is written on every check-in.
+  activeVisitId: text("active_visit_id"),
   diagnosis: text("diagnosis"),
   clinicalNotes: text("clinical_notes"),
   chronicConditions: text("chronic_conditions"),
