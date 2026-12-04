@@ -3,6 +3,7 @@ import { z } from "zod";
 import { CreatePatientBody, PatchPatientBody } from "@workspace/api-zod";
 import { requireClinicAccess, requireRole } from "../middlewares/auth.js";
 import { PatientService } from "../services/patient.service.js";
+import { rejectPermanentDelete } from "../lib/delete-policy.js";
 import { isMedicalRedactedRole, redactPatientForRole } from "../lib/access-policy.js";
 
 const router = Router({ mergeParams: true });
@@ -289,17 +290,7 @@ router.patch("/:patientId", async (req: any, res) => {
   }
 });
 
-router.delete("/:patientId", async (req: any, res) => {
-  if (req.authUser?.role === "manager") {
-    return res.status(403).json({ error: "Forbidden" });
-  }
-  try {
-    const { clinicId, patientId } = req.params;
-    await PatientService.deletePatient(clinicId, patientId);
-    return res.status(204).send();
-  } catch (error: any) {
-    return res.status(500).json({ error: error.message });
-  }
-});
+// Permanent deletion is disabled for every role (see lib/delete-policy.ts).
+router.delete("/:patientId", (_req: any, res) => rejectPermanentDelete(res));
 
 export default router;
