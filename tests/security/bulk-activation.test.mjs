@@ -6,7 +6,7 @@
  *   - bulk activate flips the clinic to active AND sets trial_end_date to
  *     activation + 15 days, the same clock single activation starts;
  *   - it writes the same ACTIVATE_CLINIC_TRIAL audit entry as single
- *     activation, one per clinic;
+ *     activation, one per clinic, plus the BULK_ACTIVATE_CLINICS summary line;
  *   - the clinics directory reports the trial end date and days remaining;
  *   - re-activating (bulk or single) never moves an existing trial end date;
  *   - bulk deactivate still leaves the trial end date alone, and activating a
@@ -200,7 +200,8 @@ test("bulk activate matches single activation: same status, same trial end date,
     );
   }
 
-  // 3. Same audit entry as single activation, one per clinic, no bulk summary row.
+  // 3. Same audit entry as single activation, one per clinic, plus the batch
+  //    summary line the platform logs showed before this change.
   for (const clinicId of bulkClinicIds) {
     assert.equal(
       sql(
@@ -212,9 +213,19 @@ test("bulk activate matches single activation: same status, same trial end date,
   }
   assert.equal(
     sql(`SELECT count(*) FROM audit_logs WHERE admin_email = '${superEmail}' AND action = 'BULK_ACTIVATE_CLINICS'`),
-    "0",
-    "bulk activation must not write a separate bulk summary entry",
+    "1",
+    "bulk activation must keep exactly one BULK_ACTIVATE_CLINICS summary entry",
   );
+  const bulkSummary = sql(
+    `SELECT details FROM audit_logs WHERE admin_email = '${superEmail}' AND action = 'BULK_ACTIVATE_CLINICS'`,
+  );
+  assert.ok(
+    bulkSummary.startsWith("Activated 2 clinics: "),
+    `bulk summary should name the batch size, got: ${bulkSummary}`,
+  );
+  for (const name of ["Bulk Clinic BulkA", "Bulk Clinic BulkB"]) {
+    assert.ok(bulkSummary.includes(name), `bulk summary should name ${name}, got: ${bulkSummary}`);
+  }
 
   // 4. The clinics directory shows the trial clock for bulk-activated clinics.
   const directory = await api("/admin/clinics", { token });
