@@ -1,4 +1,4 @@
-import { test, expect, authHeaders } from "./fixtures";
+import { test, expect, authHeaders, loginInBrowser } from "./fixtures";
 
 async function createPatient(api: any, token: string, clinicId: string, suffix = Date.now()) {
   const response = await api.post(`/api/clinics/${clinicId}/patients`, {
@@ -51,6 +51,16 @@ test.describe("Appointments", () => {
     // Permanent deletion is disabled: cancelling is a status change and the row stays.
     const refused = await api.delete(`/api/clinics/${clinicAdmin.clinicId}/appointments/${appointment.id}`, { headers: authHeaders(clinicAdmin.token) });
     expect(refused.status()).toBe(403);
+    expect((await refused.json()).code).toBe("PERMANENT_DELETE_DISABLED");
+
+    // The refused delete changed nothing: the appointment is still there, unchanged.
+    const untouched = await api.get(`/api/clinics/${clinicAdmin.clinicId}/appointments`, { headers: authHeaders(clinicAdmin.token) });
+    const untouchedRows = (await untouched.json()).data;
+    const afterRefusal = untouchedRows.find((row: any) => row.id === appointment.id);
+    expect(afterRefusal).toBeTruthy();
+    expect(afterRefusal.status).toBe("scheduled");
+    expect(afterRefusal.date).toBe("2030-01-16");
+
     const cancel = await api.put(`/api/clinics/${clinicAdmin.clinicId}/appointments/${appointment.id}`, {
       headers: authHeaders(clinicAdmin.token),
       data: { date: "2030-01-16", time: "11:00", status: "cancelled" },
@@ -63,6 +73,36 @@ test.describe("Appointments", () => {
       data: { patientId: patient.id, visitType: "Follow-up", cashCollected: true },
     });
     expect(checkIn.status()).toBe(201);
+  });
+
+  test("cancels an appointment from the calendar without deleting it", async ({ page, api, clinicAdmin }) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const patient = await createPatient(api, clinicAdmin.token, clinicAdmin.clinicId, "ui-cancel");
+    const create = await api.post(`/api/clinics/${clinicAdmin.clinicId}/appointments`, {
+      headers: authHeaders(clinicAdmin.token),
+      data: { patientId: patient.id, date: today, time: "09:15", type: "New Consultation" },
+    });
+    expect(create.status()).toBe(201);
+    const appointment = await create.json();
+
+    await loginInBrowser(page);
+    await page.goto("/appointments");
+
+    const card = page.getByTestId(`cal-appt-${appointment.id}`);
+    await expect(card).toBeVisible({ timeout: 15000 });
+
+    page.on("dialog", (dialog) => dialog.accept());
+    await page.getByTestId(`cal-cancel-appt-${appointment.id}`).click();
+
+    // The cancel control disappears once the appointment is cancelled, and the card stays.
+    await expect(page.getByTestId(`cal-cancel-appt-${appointment.id}`)).toHaveCount(0);
+    await expect(card).toBeVisible();
+
+    const listed = await api.get(`/api/clinics/${clinicAdmin.clinicId}/appointments`, { headers: authHeaders(clinicAdmin.token) });
+    const rows = (await listed.json()).data;
+    const found = rows.find((row: any) => row.id === appointment.id);
+    expect(found).toBeTruthy();
+    expect(found.status).toBe("cancelled");
   });
 });
 
