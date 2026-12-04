@@ -694,6 +694,7 @@ router.post("/clinics/bulk-action", async (req, res) => {
     updatedClinicIds: clinics.map((clinic) => clinic.id),
     missingClinicIds: clinicIds.filter((clinicId) => !clinics.some((clinic) => clinic.id === clinicId)),
   });
+});
 
 router.post("/clinics/:clinicId/activate", async (req, res) => {
   const { clinicId } = req.params;
