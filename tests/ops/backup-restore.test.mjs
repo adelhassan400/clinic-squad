@@ -214,6 +214,24 @@ test("it refuses to restore into a database that already has tables", () => {
   assert.equal(psql(target, "select count(*) from information_schema.tables where table_schema='public'"), "1");
 });
 
+test("it refuses a target that has objects but no tables", () => {
+  const withFunction = newEmptyDb();
+  psql(withFunction, "create function keep_me() returns int language sql as 'select 1'");
+  const r = runVerify(backupFile, withFunction, null);
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /not empty/);
+  const withSchema = newEmptyDb();
+  psql(withSchema, "create schema keep_me");
+  const r2 = runVerify(backupFile, withSchema, null);
+  assert.equal(r2.code, 2, r2.out);
+  assert.match(r2.out, /not empty/);
+  const withSequence = newEmptyDb();
+  psql(withSequence, "create sequence keep_me_seq");
+  const r3 = runVerify(backupFile, withSequence, null);
+  assert.equal(r3.code, 2, r3.out);
+  assert.match(r3.out, /not empty/);
+});
+
 test("it refuses a database that is not on this machine, before connecting", () => {
   const r = runVerify(backupFile, "postgresql://user:pass@db.example.com:5432/clinic", null);
   assert.equal(r.code, 2, r.out);
@@ -243,6 +261,32 @@ test("it refuses unexpected connection options such as service and options", () 
   const opts = runVerify(backupFile, "postgresql://user:pass@localhost:5432/clinic?options=-c%20search_path%3Dpublic", null);
   assert.equal(opts.code, 2, opts.out);
   assert.match(opts.out, /options/);
+});
+
+test("it refuses percent-encoded hosts and option names that libpq would decode", () => {
+  const encodedList = runVerify(backupFile, "postgresql://user:pass@localhost%2Cdb.example.com:5432/clinic", null);
+  assert.equal(encodedList.code, 2, encodedList.out);
+  assert.match(encodedList.out, /percent-encoding/);
+  const encodedLocalhost = runVerify(backupFile, "postgresql://user:pass@%6cocalhost:5432/clinic", null);
+  assert.equal(encodedLocalhost.code, 2, encodedLocalhost.out);
+  assert.match(encodedLocalhost.out, /percent-encoding/);
+  const encodedParam = runVerify(backupFile, "postgresql://user:pass@localhost:5432/clinic?%68ostaddr=8.8.8.8", null);
+  assert.equal(encodedParam.code, 2, encodedParam.out);
+  assert.match(encodedParam.out, /hostaddr/);
+  assert.match(encodedParam.out, /not allowed/);
+  const encodedPort = runVerify(backupFile, "postgresql://user:pass@localhost%3A5432/clinic", null);
+  assert.equal(encodedPort.code, 2, encodedPort.out);
+  assert.match(encodedPort.out, /percent-encoding/);
+});
+
+test("the allowed connection options still work", () => {
+  const target = newEmptyDb();
+  const url = new URL(target);
+  url.searchParams.set("sslmode", "disable");
+  url.searchParams.set("connect_timeout", "10");
+  const r = runVerify(backupFile, url.toString(), SEED);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /RESULT: RESTORE VERIFIED/);
 });
 
 test("libpq environment variables cannot redirect the connection", () => {
