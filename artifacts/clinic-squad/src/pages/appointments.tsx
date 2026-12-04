@@ -290,7 +290,7 @@ interface DayCalendarProps {
   onPickDate: (d: string) => void;
   onClickSlot: (time: string) => void;
   onComplete: (id: string) => void;
-  onCancel: (id: string) => void;
+  onCancel: (id: string, patientName: string) => void;
   onCheckIn: (id: string, patientId: string, patientName: string) => void;
   checkingInId: string | null;
   currencyCode: string;
@@ -572,6 +572,21 @@ function DayCalendar({
                             )}
                           </button>
                         )}
+                        {appt.status !== "cancelled" &&
+                          appt.status !== "completed" &&
+                          appt.status !== "no_show" && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onCancel(appt.id, appt.patientName);
+                              }}
+                              className="p-1 rounded-md hover:bg-destructive/20 text-destructive"
+                              title={t("appt.cancel")}
+                              data-testid={`cal-cancel-appt-${appt.id}`}
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                       </div>
                     </div>
                   </div>
@@ -629,6 +644,7 @@ export default function AppointmentsPage() {
 
   const createMutation = useCreateAppointment();
   const patchPatient = useCheckIn(clinicId);
+  const updateAppointment = useUpdateAppointment();
 
   const form = useForm<ApptForm>({
     resolver: lzResolver(apptSchema),
@@ -640,6 +656,28 @@ export default function AppointmentsPage() {
       notes: "",
     },
   });
+
+  // Cancelling is a status change through PUT. Permanent deletion is disabled,
+  // so DELETE is never used here.
+  const cancelAppointment = (appointmentId: string, patientName: string) => {
+    if (!window.confirm(`${t("appt.confirmCancel")} "${patientName}"`)) return;
+    updateAppointment.mutate(
+      { clinicId, appointmentId, data: { status: "cancelled" } },
+      {
+        onSuccess: () => {
+          toast({ title: t("appt.toast.cancelled") });
+          qc.invalidateQueries({
+            queryKey: getListAppointmentsQueryKey(clinicId),
+          });
+        },
+        onError: () =>
+          toast({
+            title: t("appt.toast.cancelFailed"),
+            variant: "destructive",
+          }),
+      },
+    );
+  };
 
   const onSubmit = (values: ApptForm) => {
     createMutation.mutate(
@@ -758,7 +796,7 @@ export default function AppointmentsPage() {
                 setAddOpen(true);
               }}
               onComplete={() => {}}
-              onCancel={() => {}}
+              onCancel={cancelAppointment}
               onCheckIn={handleCheckIn}
               checkingInId={checkingInId}
               currencyCode="EGP"
@@ -823,6 +861,22 @@ export default function AppointmentsPage() {
                         </span>
                         <StatusBadge status={appt.status} />
                         <div className="flex items-center justify-end gap-1">
+                          {appt.status !== "cancelled" &&
+                            appt.status !== "completed" &&
+                            appt.status !== "no_show" && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+                                onClick={() =>
+                                  cancelAppointment(appt.id, appt.patientName)
+                                }
+                                title={t("appt.cancel")}
+                                data-testid={`cancel-appt-${appt.id}`}
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                              </Button>
+                            )}
                           <Button
                             variant="ghost"
                             size="icon"
