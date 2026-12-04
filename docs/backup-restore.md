@@ -1,67 +1,89 @@
 # Backup and restore
 
-## What exists
+## How backups are made (read from `.github/workflows/db-backup.yml` and the GitHub API)
 
-- `.github/workflows/db-backup.yml` takes an encrypted `pg_dump` of the production
-  Neon database every day at 03:00 UTC (AES-256, key in the `BACKUP_PASSPHRASE`
-  repository secret) and keeps it as a GitHub Actions artifact for 30 days.
-- Recovery point: up to 24 hours of data can be lost (the time since the last dump).
-- Neon also keeps its own point-in-time history for the plan's retention window.
-  That is a separate, faster way to recover from a mistake and is not tested here.
+- A GitHub Actions workflow runs every day at 03:00 UTC (and on demand). It runs
+  `pg_dump --no-owner --no-privileges` against the production Neon database, pipes
+  it through `gzip` and `openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt`, and
+  uploads the result as a workflow artifact. No plain-text copy is written to disk.
+- The job refuses to run without the `BACKUP_PASSPHRASE` secret, so it cannot upload an
+  unencrypted file. It checks that the file decrypts and is a valid gzip stream.
+  It does not restore it.
+- The last 8 scheduled runs and the 3 manual runs before them succeeded. GitHub lists
+  11 `db-backup-*` artifacts, from 2026-11-26 to 2026-12-04, about 24 KB each.
+
+## Where they are stored, who can read them, how long they live
+
+- **Storage: only as artifacts of this repository, which is public.** There is no
+  second copy anywhere else (no cloud bucket, no other account).
+- **Access:** anyone signed in to GitHub can download the artifacts of a public
+  repository (a download without a GitHub login returns 401). So the only thing
+  protecting the data is the encryption: AES-256 with a key derived from the
+  passphrase (PBKDF2, 600000 iterations). The passphrase must therefore be long and
+  random. Anyone who gets it, with the artifact, can read every patient record.
+  The passphrase is a repository secret: it cannot be read back from GitHub, so it
+  must also be kept somewhere safe outside GitHub. If it is lost, every backup is
+  unreadable.
+- **Retention:** 30 days per artifact (`retention-days: 30` in the workflow), so the
+  oldest restorable copy is about 30 days old. Recovery point: up to 24 hours of data
+  can be lost. A GitHub outage, repository deletion or account loss also loses every
+  backup, because there is no off-site copy.
+- Neon keeps its own point-in-time history for the plan's retention window. That is
+  a separate and faster way to recover from a mistake. It is not covered here.
 
 ## Restore, step by step
 
-You need `openssl`, `gzip` and `psql` 17 or newer, the artifact zip from the Actions
-run page, and the passphrase.
+Requirements: `openssl`, `gzip`, `psql` 17 or newer (a PostgreSQL 17 dump contains
+commands older `psql` versions do not understand), the artifact zip from the Actions
+run page, the passphrase, and a new EMPTY PostgreSQL database.
 
-1. Create a new, empty database (a Neon branch or a new project, never the live one).
+1. Create a new, empty database (never the live one).
 2. Run:
    ```
    BACKUP_PASSPHRASE='...' bash scripts/db-restore-verify.sh \
      clinicsquad_backup_YYYY-MM-DD_HH-MM-SS.sql.gz.enc  "$EMPTY_DATABASE_URL"
    ```
-   It decrypts, decompresses and restores in one transaction. It refuses to run if the
-   target already has tables, so it cannot overwrite live data. If anything fails,
-   nothing is left half restored.
-3. Check the per-table row counts it prints. Pass the live database as a third
-   argument (`... "$EMPTY_DATABASE_URL" "$LIVE_DATABASE_URL"`) to also compare schema,
-   row counts and a content hash per table (add `STRICT=0` if the live database kept
-   changing after the dump).
-4. To go live on the restored copy, point `DATABASE_URL` of the API project at it.
-   That is a production change: do it only with the owner's explicit approval.
+   It decrypts, decompresses and restores in one transaction, so a failure leaves
+   nothing half restored. It refuses to run if the target already has any table.
+3. Read the per-table row counts it prints. To also compare with another database
+   (for example a copy of the live one), pass it as a third argument. The script then
+   compares schema (tables, columns, indexes, constraints, sequences) and a row count
+   and content hash per table. Add `STRICT=0` if the source kept changing after the
+   dump: differences are then warnings.
+4. Pointing the application at the restored database (`DATABASE_URL` of the API
+   project) is a production change. Do it only with the owner's explicit approval.
 
-## How it is tested
+Failure modes the script handles (each one has a test): wrong passphrase, truncated
+or damaged file, a target that is not empty, restored data that differs from the
+source. Failure modes it does not remove: a lost passphrase, an expired artifact, a
+`psql` older than 17.
 
-- `tests/ops/backup-restore.test.mjs` (`pnpm run test:backup-restore`) takes a dump
-  with the same pipeline as the workflow, restores it into a new empty database and
-  checks it. It runs on throwaway local data and refuses to run against a Neon URL.
-  Cases: restore matches the source (schema, row counts, content hash); wrong
-  passphrase fails and restores nothing; damaged file fails and restores nothing;
-  non-empty target is refused; data in the source that the backup lacks is detected.
-- The nightly workflow now ends with a "Restore drill": it restores the fresh dump
-  into a throwaway PostgreSQL container that exists only for that job, and fails the
-  run if the restore errors or the schema differs. The drill runs after the upload,
-  so a failed drill never costs the backup.
+## How it is tested (synthetic data only)
 
-## Result of the drill on test data (local, PostgreSQL 17.12)
+`tests/ops/backup-restore.test.mjs` (`pnpm run test:backup-restore`) creates three
+throwaway accounts with their clinics in a local database, takes a dump with the same
+pipeline as the workflow, and restores it into a new empty database. It refuses to run
+when `DATABASE_URL` points at Neon. Cases:
 
-6 of 6 cases pass. Before this change there was no restore script, no restore test
-and no restore step: the backup was only checked to decrypt and be a valid gzip file.
-The seeded data is small (3 accounts and their clinics, login events), so most tables
-are empty in the test. It proves the pipeline and the schema round trip, not the
-content of every table. The nightly drill covers the real data.
+1. restore matches the source: schema, row counts and content hash;
+2. wrong passphrase fails and restores nothing;
+3. damaged file fails and restores nothing;
+4. a non-empty target is refused;
+5. data in the source that the backup does not have is detected (strict mode fails,
+   `STRICT=0` warns).
 
-## What is still not covered
+Result on PostgreSQL 17.12: 6 of 6 pass. Before this change there was no restore
+script and no restore test: the backup was only checked to decrypt and be valid gzip.
+The seeded data is small, so most tables are empty in the test. It proves the
+pipeline and the schema round trip, not the content of every production table.
 
-- A real production dump has never been restored. The nightly drill will do that
-  automatically once this is merged, in a throwaway container. Neon-specific objects
-  in the dump (for example extensions) could make the first real drill fail; that
-  would be a finding, not a data problem. Run the workflow once by hand after merge
-  to see it.
-- The drill container is plain PostgreSQL, not a Neon branch. A restore into a Neon
-  branch before a real recovery is still worth doing once; it needs the owner's
-  approval because it uses real data on the production project.
-- Backups live only as artifacts of this public repository, encrypted. There is no
-  off-site copy, and nobody but the secret holder knows the passphrase. If the
-  passphrase is lost, every backup is unreadable. Store it somewhere safe outside GitHub.
-- Artifacts expire after 30 days, and a GitHub outage or repository deletion loses them.
+## Not done, and needs the owner's separate approval
+
+- Restoring a real production backup anywhere (a Neon branch, a container, a laptop).
+  This change deliberately does not do it, and does not add any workflow that reads
+  or restores real production data.
+- Adding a scheduled restore check against real data. A design option if approved
+  later: restore the latest artifact on a machine the owner controls, never inside
+  the public repository's workflows.
+- An off-site encrypted copy (for example a private bucket) and a stored copy of the
+  passphrase outside GitHub.
