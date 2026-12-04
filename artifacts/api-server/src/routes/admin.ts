@@ -464,26 +464,37 @@ router.post("/clinics/:clinicId/impersonate", async (req, res) => {
     .from(usersTable)
     .where(eq(usersTable.id, clinic.ownerId))
     .limit(1))[0];
-  if (!owner || owner.clinicId !== clinic.id || owner.role !== "admin") {
+  // The owner is whoever the clinic points at, not whoever holds a literal
+  // "admin" role: self-registered clinics assign "doctor" or "manager".
+  if (!owner || owner.clinicId !== clinic.id) {
     return res.status(409).json({ error: "Clinic owner account is unavailable" });
   }
   if (owner.isBlocked || clinic.status === "blocked" || clinic.status === "deactivated") {
     return res.status(409).json({ error: "The clinic owner account is blocked or deactivated" });
   }
 
-  const token = generateToken(owner.id);
+  const reason =
+    typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 500) : "";
+
+  // Support sessions are read-only: the superadmin sees the clinic as the
+  // owner sees it and cannot change a single record.
+  const token = generateToken(owner.id, { by: req.authUser!.id, readOnly: true });
   await db.insert(auditLogsTable).values({
     id: randomUUID(),
     adminId: req.authUser!.id,
     adminEmail: req.authUser!.email,
     action: "IMPERSONATE_CLINIC_ADMIN",
-    details: `Started a support session for ${clinic.name} (${clinic.id}) as ${owner.email}`,
+    details:
+      `Started a read-only support session for ${clinic.name} (${clinic.id}) as ` +
+      `${owner.email} (${owner.id}, role ${owner.role})` +
+      (reason ? ` - reason: ${reason}` : ""),
   });
 
   return res.json({
     token,
     impersonation: {
       active: true,
+      readOnly: true,
       clinicId: clinic.id,
       clinicName: clinic.name,
       startedBy: req.authUser!.email,
@@ -513,6 +524,33 @@ router.post("/clinics/:clinicId/impersonate", async (req, res) => {
       createdAt: clinic.createdAt.toISOString(),
     },
   });
+});
+
+router.post("/clinics/:clinicId/impersonate/end", async (req, res) => {
+  const clinicId = String((req.params as Record<string, unknown>).clinicId ?? "");
+  const clinic = (await db.select().from(clinicsTable).where(eq(clinicsTable.id, clinicId)).limit(1))[0];
+  if (!clinic) return res.status(404).json({ error: "Clinic not found" });
+
+  const owner = (await db
+    .select()
+    .from(usersTable)
+    .where(eq(usersTable.id, clinic.ownerId))
+    .limit(1))[0];
+  const reason =
+    typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 500) : "";
+
+  await db.insert(auditLogsTable).values({
+    id: randomUUID(),
+    adminId: req.authUser!.id,
+    adminEmail: req.authUser!.email,
+    action: "IMPERSONATE_CLINIC_END",
+    details:
+      `Ended the support session for ${clinic.name} (${clinic.id}) as ` +
+      `${owner?.email ?? "unknown owner"} (${owner?.id ?? clinic.ownerId})` +
+      (reason ? ` - reason: ${reason}` : ""),
+  });
+
+  return res.json({ ended: true, clinicId: clinic.id });
 });
 
 router.get("/clinics/:clinicId/detail", async (req, res) => {
