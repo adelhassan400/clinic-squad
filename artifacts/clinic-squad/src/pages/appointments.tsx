@@ -8,7 +8,6 @@ import {
   useListAppointments,
   useCreateAppointment,
   useUpdateAppointment,
-  useDeleteAppointment,
   useListPatients,
   usePatchPatient,
   getListAppointmentsQueryKey,
@@ -53,7 +52,6 @@ import { z } from "zod";
 import {
   Plus,
   Calendar,
-  Trash2,
   CheckCircle,
   XCircle,
   Loader2,
@@ -293,7 +291,6 @@ interface DayCalendarProps {
   onClickSlot: (time: string) => void;
   onComplete: (id: string) => void;
   onCancel: (id: string) => void;
-  onDelete: (id: string) => void;
   onCheckIn: (id: string, patientId: string, patientName: string) => void;
   checkingInId: string | null;
   currencyCode: string;
@@ -309,7 +306,6 @@ function DayCalendar({
   onClickSlot,
   onComplete,
   onCancel,
-  onDelete,
   onCheckIn,
   checkingInId,
   currencyCode,
@@ -576,16 +572,6 @@ function DayCalendar({
                             )}
                           </button>
                         )}
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDelete(appt.id);
-                          }}
-                          className="p-1 rounded-md hover:bg-destructive/10 text-destructive/70 hover:text-destructive"
-                          title={t("presc.delete")}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
                       </div>
                     </div>
                   </div>
@@ -642,7 +628,6 @@ export default function AppointmentsPage() {
   );
 
   const createMutation = useCreateAppointment();
-  const deleteMutation = useDeleteAppointment();
   const patchPatient = useCheckIn(clinicId);
 
   const form = useForm<ApptForm>({
@@ -699,23 +684,6 @@ export default function AppointmentsPage() {
             variant: "destructive",
           }),
         onSettled: () => setCheckingInId(null),
-      },
-    );
-  };
-
-  const handleDelete = (id: string) => {
-    if (!confirm(t("appt.confirmDelete"))) return;
-    deleteMutation.mutate(
-      { clinicId, appointmentId: id },
-      {
-        onSuccess: () => {
-          toast({ title: t("appt.toast.deleted") });
-          qc.invalidateQueries({
-            queryKey: getListAppointmentsQueryKey(clinicId),
-          });
-        },
-        onError: () =>
-          toast({ title: t("appt.toast.failed"), variant: "destructive" }),
       },
     );
   };
@@ -791,7 +759,6 @@ export default function AppointmentsPage() {
               }}
               onComplete={() => {}}
               onCancel={() => {}}
-              onDelete={handleDelete}
               onCheckIn={handleCheckIn}
               checkingInId={checkingInId}
               currencyCode="EGP"
@@ -875,14 +842,6 @@ export default function AppointmentsPage() {
                             title={t("appt.whatsapp")}
                           >
                             <MessageCircle className="w-3.5 h-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8 text-destructive hover:bg-destructive/10"
-                            onClick={() => handleDelete(appt.id)}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
                           </Button>
                         </div>
                       </div>
