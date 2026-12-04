@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { eq } from "drizzle-orm";
-import { db, clinicsTable, usersTable } from "@workspace/db";
+import { db, clinicsTable, usersTable, auditLogsTable } from "@workspace/db";
+import { randomUUID } from "node:crypto";
 import { verifyTokenClaims, type ImpersonationClaim } from "../lib/auth-security.js";
 import { canAccessFinance, canCollectPayment, isPreActivationClinicStatus } from "../lib/access-policy.js";
 
@@ -64,11 +65,38 @@ async function resolveUser(req: Request, res: Response): Promise<AuthedUser | nu
 
 /**
  * A read-only support session may read clinic data and nothing else. The
- * block sits in requireAuth so every authenticated route inherits it.
+ * block sits in requireAuth so every authenticated route inherits it. The
+ * escalation endpoint itself is exempt: that is how a session stops being
+ * read-only.
  */
+const SUPPORT_ESCALATE_PATH = "/api/support/escalate";
+
 function isReadOnlyImpersonation(req: Request): boolean {
   if (!req.authUser?.impersonation?.readOnly) return false;
-  return !["GET", "HEAD", "OPTIONS"].includes(req.method.toUpperCase());
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method.toUpperCase())) return false;
+  return req.originalUrl.split("?")[0] !== SUPPORT_ESCALATE_PATH;
+}
+
+/**
+ * Every write made inside an escalated support session is recorded, so the
+ * audit log shows which actions followed the escalation and why. The row is
+ * written before the handler runs: it records the attempted action, not its
+ * outcome.
+ */
+async function recordEscalatedWrite(req: Request): Promise<void> {
+  const impersonation = req.authUser?.impersonation;
+  if (!impersonation || impersonation.readOnly) return;
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method.toUpperCase())) return;
+  await db.insert(auditLogsTable).values({
+    id: randomUUID(),
+    adminId: impersonation.by,
+    adminEmail: req.authUser!.email,
+    action: "IMPERSONATE_CLINIC_WRITE",
+    details:
+      `${req.method.toUpperCase()} ${req.originalUrl.split("?")[0]} as ` +
+      `${req.authUser!.email} (${req.authUser!.id}) in clinic ${req.authUser!.clinicId}` +
+      (impersonation.reason ? ` - escalated for: ${impersonation.reason}` : ""),
+  });
 }
 
 export async function requireAuth(
@@ -86,6 +114,7 @@ export async function requireAuth(
     });
     return;
   }
+  await recordEscalatedWrite(req);
   next();
 }
 
