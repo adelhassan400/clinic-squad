@@ -3,7 +3,7 @@
  *
  * Runs the real Express app (dist build) against a throwaway PostgreSQL
  * database. The limiter is a sliding window kept in auth_events, so every test
- * uses its own accounts and IPs (x-vercel-forwarded-for) and cannot interfere
+ * uses its own accounts and IPs (x-forwarded-for) and cannot interfere
  * with another.
  *
  * Prerequisites: `pnpm --filter @workspace/api-server run build`, PostgreSQL
@@ -41,7 +41,7 @@ function freshIp() {
 async function login(email, password, ip, extraHeaders = {}) {
   const res = await fetch(`${BASE}/api/auth/login`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-vercel-forwarded-for": ip, ...extraHeaders },
+    headers: { "content-type": "application/json", "x-forwarded-for": ip, ...extraHeaders },
     body: JSON.stringify({ email, password }),
   });
   const text = await res.text();
@@ -50,7 +50,7 @@ async function login(email, password, ip, extraHeaders = {}) {
   return { status: res.status, json, retryAfter: res.headers.get("retry-after") };
 }
 
-async function registerAccount(prefix) {
+async function registerAccount(prefix, { verified = true } = {}) {
   const email = `${prefix}-${Date.now()}-${randomBytes(3).toString("hex")}@example.com`;
   const res = await fetch(`${BASE}/api/auth/register`, {
     method: "POST",
@@ -63,7 +63,7 @@ async function registerAccount(prefix) {
   const raw = await res.text();
   assert.equal(res.status, 201, `register failed: ${raw}`);
   const json = JSON.parse(raw);
-  sql(`UPDATE users SET email_verified_at=now() WHERE id='${json.user.id}'`);
+  sql(`UPDATE users SET email_verified_at=${verified ? "now()" : "NULL"} WHERE id='${json.user.id}'`);
   return { email, userId: json.user.id };
 }
 
@@ -175,7 +175,7 @@ test("many IPs against one account hit the account-wide limit, and forging the I
   }
   const fresh = await login(acct.email, PASSWORD, freshIp());
   assert.equal(fresh.status, 429, "21st attempt from a brand-new IP must be blocked at account level");
-  const forged = await login(acct.email, PASSWORD, freshIp(), { "x-forwarded-for": "198.51.100.77" });
+  const forged = await login(acct.email, PASSWORD, freshIp(), { "x-vercel-forwarded-for": "198.51.100.77" });
   assert.equal(forged.status, 429);
 });
 
@@ -195,7 +195,7 @@ test("a request with a malformed body is still rejected as invalid input, not co
   const ip = freshIp();
   const res = await fetch(`${BASE}/api/auth/login`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-vercel-forwarded-for": ip },
+    headers: { "content-type": "application/json", "x-forwarded-for": ip },
     body: JSON.stringify({ nope: true }),
   });
   assert.equal(res.status, 400);
@@ -218,5 +218,47 @@ test("a correct login releases its reservation, so successes are never counted (
   const ip = freshIp();
   const results = await Promise.all(Array.from({ length: 5 }, () => login(acct.email, PASSWORD, ip)));
   assert.ok(results.every((r) => r.status === 200), results.map((r) => r.status).join(","));
+  assert.equal(sql(`SELECT count(*) FROM auth_events WHERE user_id='${acct.userId}' AND type='login_failed'`), "0");
+});
+
+test("a correct password on an UNVERIFIED account is still counted as one failure per attempt, and gets blocked after 5", async () => {
+  const acct = await registerAccount("unverified", { verified: false });
+  const ip = freshIp();
+  for (let i = 0; i < 5; i += 1) {
+    const r = await login(acct.email, PASSWORD, ip);
+    assert.equal(r.status, 403, `attempt ${i + 1}`);
+    assert.equal(r.json.code, "email_not_verified");
+  }
+  assert.equal(
+    sql(`SELECT count(*) FROM auth_events WHERE user_id='${acct.userId}' AND type='login_failed'`),
+    "5",
+    "exactly one failure row per attempt: no double counting, none released",
+  );
+  const sixth = await login(acct.email, PASSWORD, ip);
+  assert.equal(sixth.status, 429);
+});
+
+test("a correct password on a BLOCKED account is counted the same way", async () => {
+  const acct = await registerAccount("blocked");
+  sql(`UPDATE users SET is_blocked=true WHERE id='${acct.userId}'`);
+  const ip = freshIp();
+  for (let i = 0; i < 5; i += 1) assert.equal((await login(acct.email, PASSWORD, ip)).status, 403);
+  assert.equal(sql(`SELECT count(*) FROM auth_events WHERE user_id='${acct.userId}' AND type='login_failed'`), "5");
+  assert.equal((await login(acct.email, PASSWORD, ip)).status, 429);
+});
+
+test("6 simultaneous CORRECT logins from one account and IP: 5 succeed, the 6th is held briefly and works on retry", async () => {
+  const acct = await registerAccount("six");
+  const ip = freshIp();
+  const results = await Promise.all(Array.from({ length: 6 }, () => login(acct.email, PASSWORD, ip)));
+  const ok = results.filter((r) => r.status === 200).length;
+  const held = results.filter((r) => r.status === 429);
+  // All 6 reservations are taken before the first password hash finishes, so the
+  // 6th is over the limit while the 5 others are still in flight.
+  assert.equal(ok, 5, results.map((r) => r.status).join(","));
+  assert.equal(held.length, 1);
+  assert.equal(held[0].json.code, "too_many_attempts");
+  // Nothing was a failure: once the 5 are released, the same login works at once.
+  assert.equal((await login(acct.email, PASSWORD, ip)).status, 200);
   assert.equal(sql(`SELECT count(*) FROM auth_events WHERE user_id='${acct.userId}' AND type='login_failed'`), "0");
 });
