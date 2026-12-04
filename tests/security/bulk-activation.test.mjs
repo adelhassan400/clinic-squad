@@ -100,12 +100,10 @@ before(async () => {
       // not up yet
     }
     if (Date.now() > deadline) {
-      throw new Error(`server did not become healthy. Log:
-${serverLog}`);
+      throw new Error(`server did not become healthy. Log:\n${serverLog}`);
     }
     if (server.exitCode !== null) {
-      throw new Error(`server exited with ${server.exitCode}. Log:
-${serverLog}`);
+      throw new Error(`server exited with ${server.exitCode}. Log:\n${serverLog}`);
     }
     await new Promise((r) => setTimeout(r, 250));
   }
