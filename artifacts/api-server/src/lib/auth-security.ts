@@ -42,6 +42,8 @@ export interface ImpersonationClaim {
   by: string;
   /** True when the session may only read clinic data. */
   readOnly: boolean;
+  /** Why write access was escalated; present only on an escalated session. */
+  reason?: string;
 }
 
 export interface TokenClaims {
@@ -53,7 +55,11 @@ export function generateToken(userId: string, impersonation?: ImpersonationClaim
   const now = Date.now();
   const payload: Record<string, unknown> = { sub: userId, iat: now, exp: now + TOKEN_TTL_MS };
   if (impersonation) {
-    payload.imp = { by: impersonation.by, ro: impersonation.readOnly === true };
+    payload.imp = {
+      by: impersonation.by,
+      ro: impersonation.readOnly === true,
+      ...(impersonation.reason ? { r: impersonation.reason } : {}),
+    };
   }
   const payloadB64 = Buffer.from(JSON.stringify(payload)).toString("base64url");
   return `${payloadB64}.${signPayload(payloadB64)}`;
@@ -77,13 +83,19 @@ export function verifyTokenClaims(token: string): TokenClaims | null {
     const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as {
       sub?: unknown;
       exp?: unknown;
-      imp?: { by?: unknown; ro?: unknown };
+      imp?: { by?: unknown; ro?: unknown; r?: unknown };
     };
     if (typeof payload.sub !== "string" || payload.sub.length === 0) return null;
     if (typeof payload.exp !== "number" || payload.exp <= Date.now()) return null;
     const impersonation =
       payload.imp && typeof payload.imp.by === "string" && payload.imp.by.length > 0
-        ? { by: payload.imp.by, readOnly: payload.imp.ro === true }
+        ? {
+            by: payload.imp.by,
+            readOnly: payload.imp.ro === true,
+            ...(typeof payload.imp.r === "string" && payload.imp.r
+              ? { reason: payload.imp.r }
+              : {}),
+          }
         : null;
     return { userId: payload.sub, impersonation };
   } catch {
