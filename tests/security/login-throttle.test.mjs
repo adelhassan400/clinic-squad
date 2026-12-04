@@ -202,3 +202,21 @@ test("a request with a malformed body is still rejected as invalid input, not co
   assert.equal(sql(`SELECT count(*) FROM auth_events WHERE ip='${ip}'`), "0");
 });
 
+test("parallel attempts cannot slip past the limit: 30 at once, exactly 5 are let through to the password check", async () => {
+  const acct = await registerAccount("race");
+  const ip = freshIp();
+  const results = await Promise.all(Array.from({ length: 30 }, () => login(acct.email, WRONG, ip)));
+  const ok401 = results.filter((r) => r.status === 401).length;
+  const blocked429 = results.filter((r) => r.status === 429).length;
+  assert.equal(ok401, 5, `expected exactly 5 attempts to reach the password check, got ${ok401}`);
+  assert.equal(blocked429, 25);
+  assert.equal(sql(`SELECT count(*) FROM auth_events WHERE user_id='${acct.userId}' AND type='login_failed'`), "5");
+});
+
+test("a correct login releases its reservation, so successes are never counted (5 parallel is within the limit; a 6th simultaneous one would be held)", async () => {
+  const acct = await registerAccount("racewin");
+  const ip = freshIp();
+  const results = await Promise.all(Array.from({ length: 5 }, () => login(acct.email, PASSWORD, ip)));
+  assert.ok(results.every((r) => r.status === 200), results.map((r) => r.status).join(","));
+  assert.equal(sql(`SELECT count(*) FROM auth_events WHERE user_id='${acct.userId}' AND type='login_failed'`), "0");
+});
