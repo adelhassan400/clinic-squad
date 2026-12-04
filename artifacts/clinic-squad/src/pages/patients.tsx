@@ -13,6 +13,8 @@ import {
   getListPatientsQueryKey,
   getGetPatientQueryKey,
   getListTeamMembersQueryKey,
+  useResolvePrice,
+  getResolvePriceQueryKey,
   customFetch,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -57,7 +59,6 @@ import {
 import { Link, useLocation } from "wouter";
 import { openWhatsApp, whatsappPatientGreeting } from "@/lib/whatsapp";
 import { PATIENT_VISIT_TYPES, VisitTypeBadge } from "@/lib/visit-types";
-import { useVisitTypePrices } from "@/lib/visit-prices";
 import { cn } from "@/lib/utils";
 
 const PATIENT_VISIT_TYPE_VALUES = [
@@ -177,7 +178,6 @@ export default function PatientsPage() {
   const [bulkVisitType, setBulkVisitType] =
     useState<(typeof PATIENT_VISIT_TYPE_VALUES)[number]>("New Consultation");
   const [bulkCheckInPending, setBulkCheckInPending] = useState(false);
-  const { prices } = useVisitTypePrices(clinicId);
   const canOverridePayment =
     user?.role === "admin" ||
     user?.role === "doctor" ||
@@ -265,23 +265,56 @@ export default function PatientsPage() {
     }
   }, [doctors, form, user?.id, user?.role]);
 
+  // The visit price shown at check-in comes from the clinic's saved price list,
+  // resolved by the server for the chosen visit type and doctor. A hardcoded
+  // client default is never used as the amount: the desk must see, and the
+  // appointment must record, the price the clinic actually set.
+  const watchedVisitType = form.watch("visitType");
+  const watchedDoctorId = form.watch("doctorId");
+  const priceParams = {
+    visitType: watchedVisitType,
+    ...(watchedDoctorId ? { doctorId: watchedDoctorId } : {}),
+  };
+  const priceQuery = useResolvePrice(clinicId, priceParams, {
+    query: {
+      enabled: !!clinicId && addOpen,
+      queryKey: getResolvePriceQueryKey(clinicId, priceParams),
+      staleTime: 10_000,
+    },
+  });
+  const resolvedPrice = priceQuery.data?.configured
+    ? (priceQuery.data.price ?? null)
+    : null;
+  const priceAmount = resolvedPrice ? Number(resolvedPrice.amount) : null;
+
   const onSubmit = async (values: PatientForm) => {
     try {
       if (values.queueImmediately) {
+        // Cash is collected at the clinic price. With no configured price there
+        // is nothing to collect, so no amount is sent and the server queues the
+        // visit as price_not_configured instead of inventing a number.
+        const collectCash = values.cashCollected && priceAmount != null;
+        const body: Record<string, unknown> = {
+          ...values,
+          paymentStatus: values.cashCollected
+            ? undefined
+            : values.paymentStatus,
+        };
+        if (priceAmount == null) {
+          delete body.collectedAmount;
+          if (values.cashCollected) {
+            delete body.cashCollected;
+            body.paymentStatus = undefined;
+          }
+        } else {
+          body.cashCollected = collectCash;
+          if (collectCash) body.collectedAmount = priceAmount;
+        }
         await customFetch(
           `/api/clinics/${clinicId}/patients/register-and-queue`,
           {
             method: "POST",
-            body: JSON.stringify({
-              ...values,
-              collectedAmount: values.cashCollected
-                ? (prices[values.visitType] ?? 0)
-                : 0,
-              cashCollected: values.cashCollected,
-              paymentStatus: values.cashCollected
-                ? undefined
-                : values.paymentStatus,
-            }),
+            body: JSON.stringify(body),
           },
         );
         toast({ title: t("patients.toast.added") });
@@ -920,9 +953,9 @@ export default function PatientsPage() {
                         {t("patients.consultationPrice")}
                       </span>
                       <span className="text-sm font-bold text-primary">
-                        EGP{" "}
-                        {prices[form.watch("visitType")]?.toLocaleString() ??
-                          "0"}
+                        {priceAmount != null
+                          ? `EGP ${priceAmount.toLocaleString()}`
+                          : t("patients.priceNotConfigured")}
                       </span>
                     </div>
                   )}
@@ -953,7 +986,7 @@ export default function PatientsPage() {
                             onCheckedChange={(checked) =>
                               field.onChange(checked === true)
                             }
-                            disabled={!canOverridePayment}
+                            disabled={!canOverridePayment || priceAmount == null}
                             data-testid="checkbox-cash-collected"
                           />
                           <div className="space-y-1">
