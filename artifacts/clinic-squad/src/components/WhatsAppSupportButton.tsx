@@ -1,13 +1,18 @@
 import { SUPPORT_WHATSAPP, whatsappUrl } from "@/lib/whatsapp";
 import { useLang } from "@/lib/lang";
+import { cn } from "@/lib/utils";
 
 const DEFAULT_MESSAGE = "Hello, I need help with ClinicSquad.";
 
 /**
- * Fixed floating WhatsApp support button (bottom-end corner).
+ * Floating WhatsApp support button (bottom-end corner by default).
  * Opens a WhatsApp chat to the ClinicSquad support number in a new tab.
+ *
+ * `className` is merged last, so a page can switch it to in-flow placement at
+ * one breakpoint (the signup form does that on phones, where a fixed button
+ * would sit on top of the submit control).
  */
-export function WhatsAppSupportButton({ message = DEFAULT_MESSAGE }: { message?: string }) {
+export function WhatsAppSupportButton({ message = DEFAULT_MESSAGE, className }: { message?: string; className?: string }) {
   const { t } = useLang();
   const label = t("common.whatsappSupport");
   return (
@@ -18,7 +23,10 @@ export function WhatsAppSupportButton({ message = DEFAULT_MESSAGE }: { message?:
       aria-label={label}
       title={label}
       data-testid="button-whatsapp-support"
-      className="fixed bottom-5 end-5 z-50 flex h-14 w-14 items-center justify-center rounded-full text-white shadow-lg transition-transform hover:scale-105 active:scale-95"
+      className={cn(
+        "fixed bottom-5 end-5 z-50 flex h-14 w-14 items-center justify-center rounded-full text-white shadow-lg transition-transform hover:scale-105 active:scale-95",
+        className,
+      )}
       style={{ background: "linear-gradient(135deg, #25D366 0%, #128C7E 100%)" }}
     >
       <svg viewBox="0 0 24 24" className="h-7 w-7 fill-current" aria-hidden="true">
