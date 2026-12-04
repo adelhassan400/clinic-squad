@@ -11,9 +11,13 @@
 #             indexes, constraints, sequences) and, per table, the row count and a
 #             SHA-256 content hash.
 #
-# Local only. Both URLs must point at this machine. Any other host is refused
-# before a single connection is opened, so this script cannot reach a remote or
-# production database even by mistake.
+# Local only. Both URLs must be postgresql:// URIs for a single host on this
+# machine. Multi-host lists, non-local hosts and every connection option except
+# sslmode, connect_timeout and application_name are refused before a single
+# connection is opened, so a URI cannot look local while pointing elsewhere
+# (hostaddr, host, service, options and friends are rejected). libpq environment
+# variables that could redirect a connection (PGHOSTADDR, PGHOST, PGSERVICE,
+# PGOPTIONS, ...) are cleared for the same reason.
 #
 # STRICT=1 (default) fails on any row difference. STRICT=0 only warns about row
 # differences, for when the comparison database keeps changing after the dump was
@@ -30,27 +34,51 @@ PSQL="${PSQL:-psql}"
 [ -n "${BACKUP_PASSPHRASE:-}" ] || { echo "FAIL: BACKUP_PASSPHRASE is not set" >&2; exit 2; }
 
 # --- local only guard (runs before any connection) --------------------------
-local_host() { # postgresql://user:pass@host:port/db -> host (empty means a local socket)
-  local u="$1"
-  u="${u#*://}"
-  case "$u" in *@*) u="${u##*@}" ;; esac
-  case "$u" in */*) u="${u%%/*}" ;; esac
-  case "$u" in *,*) u="${u%%,*}" ;; esac
-  case "$u" in
-    \[*\]*) u="${u#\[}"; u="${u%%\]*}" ;;
-    \[*)    u="${u#\[}" ;;
-    *)      u="${u%%:*}" ;;
-  esac
-  printf '%s' "$u"
-}
+# libpq reads these even when the URI carries a host, and PGHOSTADDR overrides
+# the hostname, so clear them before anything connects.
+unset PGHOSTADDR PGHOST PGPORT PGSERVICE PGSERVICEFILE PGOPTIONS PGDATABASE PGUSER \
+  PGPASSWORD PGPASSFILE PGSSLMODE PGSSLROOTCERT PGSSLCERT PGSSLKEY PGTARGETSESSIONATTRS \
+  PGREQUIRESSL PGGSSENCMODE PGKRBSRVNAME PGCHANNELBINDING PGCONNECT_TIMEOUT PGAPPNAME \
+  PGCLIENTENCODING PGTZ PGGEQO
+
+ALLOWED_PARAMS="sslmode connect_timeout application_name"
+
 check_local() { # name url
-  local name="$1" url="$2" h
+  local name="$1" url="$2" rest params p hostport host
   [ -n "$url" ] || return 0
-  h="$(local_host "$url")"
-  case "$h" in
-    ""|localhost|127.0.0.1|::1) ;;
-    *) echo "FAIL: $name host \"$h\" is not local. This script only restores into a database on this machine (localhost, 127.0.0.1 or ::1), so it cannot touch a remote or production database." >&2; exit 2 ;;
+  case "$url" in
+    postgres://*|postgresql://*) ;;
+    *) echo "FAIL: $name must be a postgresql:// connection URI for a database on this machine." >&2; exit 2 ;;
   esac
+  rest="${url#*://}"
+  case "$rest" in *'#'*) echo "FAIL: $name contains a URI fragment." >&2; exit 2 ;; esac
+  params=""
+  case "$rest" in *'?'*) params="${rest#*\?}"; rest="${rest%%\?*}" ;; esac
+  case "$rest" in *@*) rest="${rest##*@}" ;; esac
+  case "$rest" in */*) hostport="${rest%%/*}" ;; *) hostport="$rest" ;; esac
+  case "$hostport" in
+    *,*) echo "FAIL: $name lists more than one host. Only a single host on this machine is allowed." >&2; exit 2 ;;
+  esac
+  case "$hostport" in
+    \[*\]*) host="${hostport#\[}"; host="${host%%\]*}" ;;
+    \[*) echo "FAIL: $name has a malformed IPv6 host." >&2; exit 2 ;;
+    *) host="${hostport%%:*}" ;;
+  esac
+  host="$(printf '%s' "$host" | tr 'A-Z' 'a-z')"
+  case "$host" in
+    ""|localhost|127.0.0.1|::1) ;;
+    *) echo "FAIL: $name host \"$host\" is not local. This script only restores into a database on this machine (localhost, 127.0.0.1 or ::1), so it cannot touch a remote or production database." >&2; exit 2 ;;
+  esac
+  if [ -n "$params" ]; then
+    local IFS='&'
+    for p in $params; do
+      p="${p%%=*}"
+      case " $ALLOWED_PARAMS " in
+        *" $p "*) ;;
+        *) echo "FAIL: $name uses the connection option \"$p\", which is not allowed. Only $ALLOWED_PARAMS are accepted, so a URI cannot look local while pointing at another address." >&2; exit 2 ;;
+      esac
+    done
+  fi
 }
 check_local TARGET "$TARGET"
 check_local SOURCE "$SOURCE"
@@ -88,6 +116,24 @@ select 'index|'||schemaname||'|'||tablename||'|'||indexname||'|'||indexdef from 
 union all
 select 'sequence|'||sequence_name||'|'||data_type||'|'||start_value||'|'||minimum_value||'|'||maximum_value||'|'||increment||'|'||cycle_option
 from information_schema.sequences where sequence_schema='public'
+union all
+select 'view|'||schemaname||'|'||viewname||'|'||definition from pg_views where schemaname='public'
+union all
+select 'rls|'||c.relname||'|'||c.relrowsecurity::text||'|'||c.relforcerowsecurity::text
+from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind in ('r','p')
+union all
+select 'policy|'||p.tablename||'|'||p.policyname||'|'||p.permissive||'|'||coalesce(array_to_string(p.roles,'+'),'')||'|'||p.cmd||'|'||coalesce(p.qual,'')||'|'||coalesce(p.with_check,'')
+from pg_policies p where p.schemaname='public'
+union all
+select 'trigger|'||c.relname||'|'||t.tgname||'|'||pg_get_triggerdef(t.oid)
+from pg_trigger t join pg_class c on c.oid=t.tgrelid join pg_namespace n on n.oid=c.relnamespace
+where n.nspname='public' and not t.tgisinternal
+union all
+select 'function|'||p.proname||'|'||pg_get_function_identity_arguments(p.oid)||'|'||pg_get_function_result(p.oid)||'|'||l.lanname||'|'||p.provolatile::text||'|'||p.prosecdef::text||'|'||encode(sha256(convert_to(coalesce(p.prosrc,''),'UTF8')),'hex')
+from pg_proc p join pg_namespace n on n.oid=p.pronamespace join pg_language l on l.oid=p.prolang
+where n.nspname='public'
+union all
+select 'extension|'||extname||'|'||extversion from pg_extension
 order by 1"
 
 row_report() { # url -> lines "table|count|sha256"
@@ -129,7 +175,7 @@ if ! diff /tmp/restore-schema-source.$$ /tmp/restore-schema-target.$$ >/tmp/rest
   cat /tmp/restore-shape.$$ >&2
   fail=1
 else
-  echo "    schema definitions match (tables, columns, types, defaults, indexes, constraints, sequences)"
+  echo "    schema definitions match (tables, columns, types, defaults, indexes, constraints, sequences, views, RLS, policies, triggers, functions, extensions)"
 fi
 row_report "$SOURCE" > /tmp/restore-source.$$
 if ! diff /tmp/restore-source.$$ /tmp/restore-target.$$ >/tmp/restore-rows.$$; then
