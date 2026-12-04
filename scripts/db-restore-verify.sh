@@ -19,6 +19,13 @@
 # variables that could redirect a connection (PGHOSTADDR, PGHOST, PGSERVICE,
 # PGOPTIONS, ...) are cleared for the same reason.
 #
+# libpq percent-decodes the parts of a URI, so this check decodes before it
+# compares: percent-encoding is refused outright in the host and port (it could
+# hide a host list or another address), and every query parameter name and value
+# is decoded first and then matched against the allowlist and a strict value
+# charset. A parameter whose decoded name is not allowed is refused, so
+# ?%68ostaddr=8.8.8.8 cannot slip past as an unknown parameter.
+#
 # STRICT=1 (default) fails on any row difference. STRICT=0 only warns about row
 # differences, for when the comparison database keeps changing after the dump was
 # taken; a restore error, a schema difference or a missing table always fails.
@@ -41,53 +48,87 @@ unset PGHOSTADDR PGHOST PGPORT PGSERVICE PGSERVICEFILE PGOPTIONS PGDATABASE PGUS
   PGREQUIRESSL PGGSSENCMODE PGKRBSRVNAME PGCHANNELBINDING PGCONNECT_TIMEOUT PGAPPNAME \
   PGCLIENTENCODING PGTZ PGGEQO
 
-ALLOWED_PARAMS="sslmode connect_timeout application_name"
+fail_local() { echo "FAIL: $1 $2" >&2; exit 2; }
+
+# Percent-decode a URI component. libpq does this before it reads a host, a port
+# or a parameter, and it does not turn "+" into a space.
+uri_decode() {
+  local s="$1"
+  case "$s" in *%*) printf '%b' "${s//%/\\x}" ;; *) printf '%s' "$s" ;; esac
+}
 
 check_local() { # name url
-  local name="$1" url="$2" rest params p hostport host
+  local name="$1" url="$2" rest params p pname pval hostport host
   [ -n "$url" ] || return 0
   case "$url" in
     postgres://*|postgresql://*) ;;
-    *) echo "FAIL: $name must be a postgresql:// connection URI for a database on this machine." >&2; exit 2 ;;
+    *) fail_local "$name" "must be a postgresql:// connection URI for a database on this machine." ;;
   esac
   rest="${url#*://}"
-  case "$rest" in *'#'*) echo "FAIL: $name contains a URI fragment." >&2; exit 2 ;; esac
+  case "$rest" in *'#'*) fail_local "$name" "contains a URI fragment." ;; esac
   params=""
   case "$rest" in *'?'*) params="${rest#*\?}"; rest="${rest%%\?*}" ;; esac
+  # The userinfo part may legitimately contain percent-encoding; the host and port
+  # may not, because libpq would decode it into a host list or another address.
   case "$rest" in *@*) rest="${rest##*@}" ;; esac
   case "$rest" in */*) hostport="${rest%%/*}" ;; *) hostport="$rest" ;; esac
+  case "$hostport" in *%*) fail_local "$name" "has percent-encoding in the host or port, which libpq would decode. Use a plain local host name." ;; esac
   case "$hostport" in
-    *,*) echo "FAIL: $name lists more than one host. Only a single host on this machine is allowed." >&2; exit 2 ;;
+    *,*) fail_local "$name" "lists more than one host. Only a single host on this machine is allowed." ;;
   esac
   case "$hostport" in
     \[*\]*) host="${hostport#\[}"; host="${host%%\]*}" ;;
-    \[*) echo "FAIL: $name has a malformed IPv6 host." >&2; exit 2 ;;
+    \[*) fail_local "$name" "has a malformed IPv6 host." ;;
     *) host="${hostport%%:*}" ;;
   esac
   host="$(printf '%s' "$host" | tr 'A-Z' 'a-z')"
   case "$host" in
     ""|localhost|127.0.0.1|::1) ;;
-    *) echo "FAIL: $name host \"$host\" is not local. This script only restores into a database on this machine (localhost, 127.0.0.1 or ::1), so it cannot touch a remote or production database." >&2; exit 2 ;;
+    *) fail_local "$name" "host \"$host\" is not local. This script only restores into a database on this machine (localhost, 127.0.0.1 or ::1), so it cannot touch a remote or production database." ;;
   esac
   if [ -n "$params" ]; then
     local IFS='&'
     for p in $params; do
-      p="${p%%=*}"
-      case " $ALLOWED_PARAMS " in
-        *" $p "*) ;;
-        *) echo "FAIL: $name uses the connection option \"$p\", which is not allowed. Only $ALLOWED_PARAMS are accepted, so a URI cannot look local while pointing at another address." >&2; exit 2 ;;
+      case "$p" in *=*) ;; *) fail_local "$name" "has a malformed connection option \"$p\"." ;; esac
+      pname="$(uri_decode "${p%%=*}")"
+      pval="$(uri_decode "${p#*=}")"
+      case "$pname" in
+        sslmode)
+          case "$pval" in disable|allow|prefer|require|verify-ca|verify-full) ;; *) fail_local "$name" "has an unexpected sslmode value \"$pval\"." ;; esac ;;
+        connect_timeout)
+          case "$pval" in ''|*[!0-9]*) fail_local "$name" "has an unexpected connect_timeout value \"$pval\"." ;; esac ;;
+        application_name)
+          case "$pval" in *[!A-Za-z0-9_.-]*) fail_local "$name" "has an unexpected application_name value." ;; esac ;;
+        *)
+          fail_local "$name" "uses the connection option \"$pname\", which is not allowed. Only sslmode, connect_timeout and application_name are accepted, so a URI cannot look local while pointing at another address." ;;
       esac
     done
   fi
 }
+
 check_local TARGET "$TARGET"
 check_local SOURCE "$SOURCE"
 
 q() { "$PSQL" "$1" -X -A -t -v ON_ERROR_STOP=1 -c "$2"; }
 
-existing=$(q "$TARGET" "select count(*) from information_schema.tables where table_schema not in ('pg_catalog','information_schema')")
+# Empty means no user objects at all, not just no tables: a leftover function,
+# type, sequence, schema or extension could make the dump fail or land on top of
+# something that is already there.
+objects_sql="select
+ (select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace
+   where n.nspname not in ('pg_catalog','information_schema')
+     and n.nspname not like 'pg\\_toast%' and n.nspname not like 'pg\\_temp%')
++(select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+   where n.nspname not in ('pg_catalog','information_schema'))
++(select count(*) from pg_type t join pg_namespace n on n.oid=t.typnamespace
+   where n.nspname not in ('pg_catalog','information_schema') and t.typtype in ('d','e','c')
+     and not exists (select 1 from pg_class c2 where c2.oid = t.typrelid and c2.relkind in ('r','p','v','m','f')))
++(select count(*) from pg_namespace
+   where nspname not in ('pg_catalog','information_schema','public') and nspname not like 'pg\\_%')
++(select count(*) from pg_extension where extname <> 'plpgsql')"
+existing=$(q "$TARGET" "$objects_sql")
 if [ "$existing" != "0" ]; then
-  echo "FAIL: target database is not empty ($existing tables). Refusing to restore into it." >&2
+  echo "FAIL: target database is not empty ($existing existing objects: tables, views, sequences, functions, types, extra schemas or extensions). Refusing to restore into it." >&2
   exit 2
 fi
 
