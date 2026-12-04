@@ -113,12 +113,6 @@ export class PrescriptionService {
     return this.getPrescription(clinicId, id);
   }
 
-  static async deletePrescription(clinicId: string, prescriptionId: string) {
-    await db
-      .delete(prescriptionsTable)
-      .where(and(eq(prescriptionsTable.id, prescriptionId), eq(prescriptionsTable.clinicId, clinicId)));
-  }
-
   private static serialize(
     row: Prescription, 
     patientName: string, 
