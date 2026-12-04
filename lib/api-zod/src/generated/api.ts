@@ -1332,7 +1332,7 @@ export const ListInvitationsResponseItem = zod
     clinicId: zod.string(),
     email: zod.string(),
     name: zod.string(),
-    role: zod.enum(["secretary", "nurse"]),
+    role: zod.enum(["doctor", "assistant", "secretary", "nurse"]),
     status: zod.enum(["pending", "verified", "accepted", "revoked", "expired"]),
     invitedBy: zod.string(),
     expiresAt: zod.coerce.date(),
@@ -1353,7 +1353,7 @@ export const CreateInvitationParams = zod.object({
 export const CreateInvitationBody = zod.object({
   email: zod.string().email(),
   name: zod.string().min(1),
-  role: zod.enum(["secretary", "nurse"]),
+  role: zod.enum(["doctor", "assistant", "secretary", "nurse"]),
 });
 
 /**
@@ -1374,7 +1374,7 @@ export const GetInvitationParams = zod.object({
 export const GetInvitationResponse = zod.object({
   email: zod.string(),
   name: zod.string(),
-  role: zod.enum(["secretary", "nurse"]),
+  role: zod.enum(["doctor", "assistant", "secretary", "nurse"]),
   clinicName: zod.string(),
   status: zod
     .enum(["pending", "verified"])

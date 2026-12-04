@@ -1283,7 +1283,7 @@ components:
           type: string
         role:
           type: string
-          enum: [secretary, nurse]
+          enum: [doctor, assistant, secretary, nurse]
         status:
           type: string
           enum: [pending, verified, accepted, revoked, expired]
@@ -1335,7 +1335,7 @@ components:
           type: string
         role:
           type: string
-          enum: [secretary, nurse]
+          enum: [doctor, assistant, secretary, nurse]
         clinicName:
           type: string
         status:
@@ -1358,7 +1358,7 @@ components:
           minLength: 1
         role:
           type: string
-          enum: [secretary, nurse]
+          enum: [doctor, assistant, secretary, nurse]
       required: [email, name, role]
 
     AcceptInvitationBody:
