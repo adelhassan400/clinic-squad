@@ -104,3 +104,12 @@ Tests run the real Express server against a throwaway PostgreSQL database
 (`tests/security/financial-rbac.test.mjs`, run via `pnpm run test:security`
 with `DATABASE_URL` pointing at the throwaway DB). They never touch production
 data.
+
+## Patients page check-in controls
+
+The Add Patient form (`patients.tsx`) shows the payment box only to desk roles
+(founder, admin, manager, secretary, superadmin). Owner-level roles can collect,
+leave unpaid or waive. The secretary can only collect (checkbox fixed on).
+Doctors, nurses and assistants send no payment fields: the visit is queued
+unpaid and the desk collects at Checkout. This only aligns the UI with the
+matrix above; the API checks are unchanged and remain authoritative.

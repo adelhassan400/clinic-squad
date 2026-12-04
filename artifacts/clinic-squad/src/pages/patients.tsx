@@ -178,10 +178,17 @@ export default function PatientsPage() {
     useState<(typeof PATIENT_VISIT_TYPE_VALUES)[number]>("New Consultation");
   const [bulkCheckInPending, setBulkCheckInPending] = useState(false);
   const { prices } = useVisitTypePrices(clinicId);
-  const canOverridePayment =
+  // Mirrors FINANCIAL_RBAC.md (the backend stays authoritative). Owner-level
+  // roles (founder, admin, manager, superadmin) may collect, leave unpaid or
+  // waive at check-in. The secretary may only collect. Doctors, nurses and
+  // assistants queue arrivals unpaid and the desk collects at checkout.
+  const isOwnerLevel =
     user?.role === "admin" ||
-    user?.role === "doctor" ||
-    user?.role === "superadmin";
+    user?.role === "manager" ||
+    user?.role === "superadmin" ||
+    (!!user && clinic?.ownerId === user.id);
+  const isDeskRole = isOwnerLevel || user?.role === "secretary";
+  const canOverridePayment = isOwnerLevel;
   const teamQuery = useListTeamMembers(clinicId, {
     query: {
       enabled: !!clinicId,
@@ -274,13 +281,17 @@ export default function PatientsPage() {
             method: "POST",
             body: JSON.stringify({
               ...values,
-              collectedAmount: values.cashCollected
-                ? (prices[values.visitType] ?? 0)
-                : 0,
-              cashCollected: values.cashCollected,
-              paymentStatus: values.cashCollected
-                ? undefined
-                : values.paymentStatus,
+              ...(isDeskRole
+                ? {
+                    collectedAmount: values.cashCollected
+                      ? (prices[values.visitType] ?? 0)
+                      : 0,
+                    cashCollected: values.cashCollected,
+                    paymentStatus: values.cashCollected
+                      ? undefined
+                      : values.paymentStatus,
+                  }
+                : { cashCollected: undefined, paymentStatus: undefined }),
             }),
           },
         );
@@ -940,7 +951,7 @@ export default function PatientsPage() {
                     className="mt-1"
                   />
                 </div>
-                {form.watch("queueImmediately") && (
+                {form.watch("queueImmediately") && isDeskRole && (
                   <div className="col-span-2 rounded-lg border border-border bg-muted/20 p-3">
                     <Controller
                       control={form.control}
