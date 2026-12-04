@@ -14,7 +14,9 @@ import {
   passwordResetTokensTable,
   emailVerificationTokensTable,
   invitationsTable,
+  type Clinic,
 } from "@workspace/db";
+import { activateClinicForTrial } from "../services/clinic-activation.js";
 
 const router = Router();
 
@@ -651,48 +653,56 @@ router.post("/clinics/bulk-action", async (req, res) => {
 
   if (!clinics.length) return res.status(404).json({ error: "No matching clinics found" });
 
-  const status = action === "activate" ? "active" : "deactivated";
-  await db.update(clinicsTable).set({ status }).where(inArray(clinicsTable.id, clinics.map((clinic) => clinic.id)));
+  // Bulk activate runs through the same activation path as the single Activate
+  // button, so a clinic activated in bulk gets the same status change, the same
+  // 15-day trial clock and the same audit entry. Setting the status alone left
+  // trial_end_date empty, and a trial with no end date never expires.
+  if (action === "activate") {
+    const activated: Clinic[] = [];
+    for (const clinic of clinics) {
+      const updated = await activateClinicForTrial(clinic.id, req.authUser!);
+      if (updated) activated.push(updated);
+    }
+
+    return res.json({
+      action,
+      status: "active",
+      updatedCount: activated.length,
+      updatedClinicIds: activated.map((clinic) => clinic.id),
+      missingClinicIds: clinicIds.filter((clinicId) => !activated.some((clinic) => clinic.id === clinicId)),
+      trialEndDates: activated.map((clinic) => ({
+        clinicId: clinic.id,
+        trialEndDate: clinic.trialEndDate ? clinic.trialEndDate.toISOString() : null,
+      })),
+    });
+  }
+
+  await db.update(clinicsTable).set({ status: "deactivated" }).where(inArray(clinicsTable.id, clinics.map((clinic) => clinic.id)));
 
   await db.insert(auditLogsTable).values({
     id: randomUUID(),
     adminId: req.authUser!.id,
     adminEmail: req.authUser!.email,
-    action: action === "activate" ? "BULK_ACTIVATE_CLINICS" : "BULK_DEACTIVATE_CLINICS",
-    details: `${action === "activate" ? "Activated" : "Deactivated"} ${clinics.length} clinics: ${clinics.map((clinic) => clinic.name).join(", ")}`,
+    action: "BULK_DEACTIVATE_CLINICS",
+    details: `Deactivated ${clinics.length} clinics: ${clinics.map((clinic) => clinic.name).join(", ")}`,
   });
 
   return res.json({
     action,
-    status,
+    status: "deactivated",
     updatedCount: clinics.length,
     updatedClinicIds: clinics.map((clinic) => clinic.id),
     missingClinicIds: clinicIds.filter((clinicId) => !clinics.some((clinic) => clinic.id === clinicId)),
   });
-});
 
 router.post("/clinics/:clinicId/activate", async (req, res) => {
   const { clinicId } = req.params;
-  const clinic = (await db.select().from(clinicsTable).where(eq(clinicsTable.id, clinicId)).limit(1))[0];
-  if (!clinic) return res.status(404).json({ error: "Clinic not found" });
 
   // Trial clock starts here, not at registration: pending clinics carry a
-  // NULL trial_end_date. Only set it when it is still NULL so re-activating a
-  // previously active clinic never silently extends its trial.
-  const trialEndDate = clinic.trialEndDate ?? new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
-  const updated = (await db.update(clinicsTable)
-    .set({ status: "active", trialEndDate })
-    .where(eq(clinicsTable.id, clinicId))
-    .returning())[0];
+  // NULL trial_end_date, and the shared helper only fills it when it is still
+  // NULL so re-activating a previously active clinic never extends its trial.
+  const updated = await activateClinicForTrial(clinicId, req.authUser!);
   if (!updated) return res.status(404).json({ error: "Clinic not found" });
-
-  await db.insert(auditLogsTable).values({
-    id: randomUUID(),
-    adminId: req.authUser!.id,
-    adminEmail: req.authUser!.email,
-    action: "ACTIVATE_CLINIC_TRIAL",
-    details: `Activated clinic ${clinic.name} (${clinic.id}) for trial access`,
-  });
 
   return res.json({
     id: updated.id, requestNumber: updated.requestNumber ?? null, name: updated.name, ownerId: updated.ownerId, status: updated.status,
