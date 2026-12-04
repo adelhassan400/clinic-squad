@@ -268,8 +268,39 @@ export class PatientService {
         forcedUnpaid = true;
       }
       const explicitPayment = data.cashCollected !== undefined;
-      const cashCollected = data.cashCollected === true;
-      if (explicitPayment && !cashCollected && !forcedUnpaid) {
+      let cashCollected = data.cashCollected === true;
+      // The clinic's versioned price list is the source of truth for a visit's
+      // amount. An appointment's explicit fee is the price agreed at booking,
+      // so it wins for scheduled arrivals. Neither is an invented zero.
+      const appointmentFee =
+        appointment?.fee != null ? Number(appointment.fee).toFixed(2) : null;
+      const resolvedPrice =
+        appointmentFee == null
+          ? await resolveVisitPrice(clinicId, visitType, doctorId, tx)
+          : null;
+      const pricedAmount = resolvedPrice
+        ? Number(resolvedPrice.amount).toFixed(2)
+        : null;
+      const suppliedAmount = Number.isFinite(data.collectedAmount)
+        ? Number(data.collectedAmount)
+        : null;
+      // Cash collected is the money the desk actually took. When no amount is
+      // supplied it is the clinic price, never a zero or an invented number.
+      // With nothing priced and nothing collected there is nothing to record,
+      // so the visit is queued unpaid and flagged price_not_configured below.
+      let noPriceToCollect = false;
+      if (cashCollected && (suppliedAmount == null || suppliedAmount < 0)) {
+        if (pricedAmount == null) {
+          cashCollected = false;
+          noPriceToCollect = true;
+        }
+      }
+      if (
+        explicitPayment &&
+        !cashCollected &&
+        !forcedUnpaid &&
+        !noPriceToCollect
+      ) {
         if (data.paymentStatus === "free") {
           // Waiving payment is an owner-level financial decision.
           if (!ownerLevel) {
@@ -284,53 +315,43 @@ export class PatientService {
           );
         }
       }
-      if (
-        cashCollected &&
-        (!Number.isFinite(data.collectedAmount) || data.collectedAmount < 0)
-      ) {
-        throw new Error(
-          "A valid collected amount is required when cash is collected",
-        );
-      }
       // Only a patient currently marked paid represents advance payment. Never
       // carry an old completed visit's payment into a new visit.
       const prepaid =
         !explicitPayment &&
         patient.status === "paid" &&
         patient.paymentStatus === "paid";
-      const paymentStatus =
-        cashCollected || prepaid
+      const paymentStatus = noPriceToCollect
+        ? "unpaid"
+        : cashCollected || prepaid
           ? "paid"
           : explicitPayment && data.paymentStatus === "free"
             ? "free"
             : "unpaid";
-      // The visit price comes from the clinic's versioned price list. A visit
-      // with no configured price is marked price_not_configured with a NULL
-      // amount: zero is never recorded as a real price, no zero collection is
-      // created, and checkout stays blocked until management sets a price.
-      // An appointment's explicit fee is the price agreed at booking, so it
-      // wins for scheduled arrivals. Walk-ins resolve from the clinic's
-      // versioned price list. Neither is an invented zero.
-      const appointmentFee =
-        paymentStatus === "unpaid" && appointment?.fee != null
-          ? Number(appointment.fee).toFixed(2)
-          : null;
-      const resolvedPrice =
-        paymentStatus === "unpaid" && appointmentFee == null
-          ? await resolveVisitPrice(clinicId, visitType, doctorId, tx)
-          : null;
+      // A visit with no configured price is marked price_not_configured with a
+      // NULL amount: zero is never recorded as a real price, no zero collection
+      // is created, and checkout stays blocked until management sets a price.
       const priceNotConfigured =
-        paymentStatus === "unpaid" && appointmentFee == null && !resolvedPrice;
+        paymentStatus === "unpaid" && appointmentFee == null && pricedAmount == null;
       const finalPaymentStatus = priceNotConfigured ? "price_not_configured" : paymentStatus;
       const amount =
         paymentStatus === "free"
           ? "0.00"
           : cashCollected
-            ? Number(data.collectedAmount).toFixed(2)
+            ? (suppliedAmount != null ? suppliedAmount.toFixed(2) : pricedAmount)
             : prepaid
               ? Number(patient.paymentAmount ?? 0).toFixed(2)
-              : (appointmentFee ??
-                (resolvedPrice ? Number(resolvedPrice.amount).toFixed(2) : null));
+              : (appointmentFee ?? pricedAmount);
+      // The appointment records which price row its amount came from, so a
+      // later price change never rewrites what this visit was charged. A desk
+      // that collected a different amount keeps that amount and no price link.
+      const amountMatchesPrice =
+        pricedAmount != null &&
+        amount != null &&
+        Math.abs(Number(amount) - Number(pricedAmount)) < 0.005;
+      const appointmentPriceId = amountMatchesPrice
+        ? resolvedPrice!.id
+        : (appointment?.priceId ?? null);
       const now = new Date();
       const shiftDate = formatEgyptDate(now);
       const appointmentId = appointment?.id ?? randomUUID();
@@ -370,7 +391,7 @@ export class PatientService {
       if (appointment) {
         await tx
           .update(appointmentsTable)
-          .set({ status: "waiting", type: visitType, fee: amount, priceId: resolvedPrice?.id ?? null })
+          .set({ status: "waiting", type: visitType, fee: amount, priceId: appointmentPriceId })
           .where(eq(appointmentsTable.id, appointmentId));
       } else {
         await tx
@@ -385,7 +406,7 @@ export class PatientService {
             status: "waiting",
             type: visitType,
             fee: amount,
-            priceId: resolvedPrice?.id ?? null,
+            priceId: appointmentPriceId,
           });
       }
       if (!priceNotConfigured) {
