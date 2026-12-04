@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { eq } from "drizzle-orm";
 import { db, clinicsTable, usersTable } from "@workspace/db";
-import { verifyToken } from "../lib/auth-security.js";
+import { verifyTokenClaims, type ImpersonationClaim } from "../lib/auth-security.js";
 import { canAccessFinance, canCollectPayment, isPreActivationClinicStatus } from "../lib/access-policy.js";
 
 export interface AuthedUser {
@@ -10,6 +10,8 @@ export interface AuthedUser {
   name: string;
   role: string;
   clinicId: string;
+  /** Set when this request carries a superadmin support session. */
+  impersonation?: ImpersonationClaim | null;
 }
 
 declare global {
@@ -26,11 +28,12 @@ async function resolveUser(req: Request, res: Response): Promise<AuthedUser | nu
     res.status(401).json({ error: "Unauthorized" });
     return null;
   }
-  const userId = verifyToken(header.slice("Bearer ".length));
-  if (!userId) {
+  const claims = verifyTokenClaims(header.slice("Bearer ".length));
+  if (!claims) {
     res.status(401).json({ error: "Invalid token" });
     return null;
   }
+  const userId = claims.userId;
   const rows = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
   const user = rows[0];
   if (!user) {
@@ -55,7 +58,17 @@ async function resolveUser(req: Request, res: Response): Promise<AuthedUser | nu
     name: user.name,
     role: user.role,
     clinicId: user.clinicId,
+    impersonation: claims.impersonation,
   };
+}
+
+/**
+ * A read-only support session may read clinic data and nothing else. The
+ * block sits in requireAuth so every authenticated route inherits it.
+ */
+function isReadOnlyImpersonation(req: Request): boolean {
+  if (!req.authUser?.impersonation?.readOnly) return false;
+  return !["GET", "HEAD", "OPTIONS"].includes(req.method.toUpperCase());
 }
 
 export async function requireAuth(
@@ -66,6 +79,13 @@ export async function requireAuth(
   const user = await resolveUser(req, res);
   if (!user) return;
   req.authUser = user;
+  if (isReadOnlyImpersonation(req)) {
+    res.status(403).json({
+      error: "This support session is read-only",
+      code: "impersonation_read_only",
+    });
+    return;
+  }
   next();
 }
 
