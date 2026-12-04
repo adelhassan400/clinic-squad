@@ -19,7 +19,8 @@ import {
   isLegacyPasswordHash,
 } from "../lib/auth-security.js";
 import {
-  checkLoginThrottle,
+  reserveLoginAttempt,
+  releaseLoginAttempt,
   getClientIp,
   unknownLoginSubject,
   THROTTLED_MESSAGE,
@@ -271,7 +272,7 @@ router.post("/login", async (req, res) => {
   // per IP. An unknown e-mail is tracked like a real one, so the response never
   // reveals whether the account exists. See lib/login-throttle.ts.
   const throttleSubject = user ? user.id : unknownLoginSubject(email);
-  const throttle = await checkLoginThrottle(throttleSubject, getClientIp(req));
+  const throttle = await reserveLoginAttempt(throttleSubject, getClientIp(req), userAgent(req));
   if (throttle.blocked) {
     res.setHeader("Retry-After", String(throttle.retryAfterSeconds));
     return res.status(429).json({ error: THROTTLED_MESSAGE, code: "too_many_attempts" });
@@ -283,9 +284,12 @@ router.post("/login", async (req, res) => {
     ? await verifyPassword(password, user.passwordHash)
     : (await verifyPassword(password, await dummyPasswordHash()), false);
   if (!user || !passwordOk) {
-    await recordAuthEvent(req, throttleSubject, "login_failed");
+    // The attempt was already stored as a failure when it was reserved.
     return res.status(401).json({ error: "Invalid credentials" });
   }
+
+  // Right password: this attempt is not a failure any more.
+  await releaseLoginAttempt(throttle.reservationId);
 
   if (isLegacyPasswordHash(user.passwordHash)) {
     // Transparently upgrade pre-hardening SHA-256 password hashes to scrypt.
