@@ -13,6 +13,7 @@ import teamRouter from "./team.js";
 import pricesRouter from "./prices.js";
 import invitationsRouter from "./invitations.js";
 import adminToolsRouter from "./admin-tools.js";
+import supportRouter from "./support.js";
 
 const router: IRouter = Router();
 
@@ -29,6 +30,7 @@ router.use("/clinics/:clinicId/finances", financesRouter);
 router.use("/clinics/:clinicId/cash-transactions", cashTransactionsRouter);
 router.use("/clinics/:clinicId/prescriptions", prescriptionsRouter);
 router.use("/admin", adminRouter);
+router.use("/support", supportRouter);
 router.use("/platform", adminToolsRouter);
 
 export default router;
