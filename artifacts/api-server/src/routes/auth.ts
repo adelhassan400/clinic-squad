@@ -288,9 +288,6 @@ router.post("/login", async (req, res) => {
     return res.status(401).json({ error: "Invalid credentials" });
   }
 
-  // Right password: this attempt is not a failure any more.
-  await releaseLoginAttempt(throttle.reservationId);
-
   if (isLegacyPasswordHash(user.passwordHash)) {
     // Transparently upgrade pre-hardening SHA-256 password hashes to scrypt.
     try {
@@ -303,19 +300,22 @@ router.post("/login", async (req, res) => {
     }
   }
 
+  // A blocked or unverified account does not get in, so the reserved attempt
+  // stays stored as a failure (it is released only once the login can succeed).
   if (user.isBlocked) {
-    await recordAuthEvent(req, user.id, "login_failed");
     return res.status(403).json({ error: "Account is blocked" });
   }
 
   if (!user.emailVerifiedAt) {
-    await recordAuthEvent(req, user.id, "login_failed");
     return res.status(403).json({
       error: "Email not verified. Please contact the support team via WhatsApp to get a verification link.",
       code: "email_not_verified",
       email: user.email,
     });
   }
+
+  // Right password on an account that can sign in: not a failure any more.
+  await releaseLoginAttempt(throttle.reservationId);
 
   let clinic = null;
   if (user.clinicId) {
