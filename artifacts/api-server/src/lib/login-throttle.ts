@@ -1,7 +1,8 @@
 import type { Request } from "express";
-import { createHash } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { and, eq, gte, or, sql } from "drizzle-orm";
 import { db, authEventsTable } from "@workspace/db";
+import { logger } from "./logger.js";
 
 /**
  * Brute-force protection for POST /auth/login.
@@ -51,65 +52,126 @@ export function unknownLoginSubject(normalizedEmail: string): string {
 }
 
 export type LoginThrottleResult =
-  | { blocked: false }
+  | { blocked: false; reservationId: string | null }
   | { blocked: true; retryAfterSeconds: number };
 
-export async function checkLoginThrottle(
+type Executor = Pick<typeof db, "select" | "insert" | "execute">;
+
+/**
+ * Atomically check the limits and reserve this attempt.
+ *
+ * The attempt is stored as a "login_failed" row BEFORE the password is checked
+ * and is released (see releaseLoginAttempt) only if the password turns out to
+ * be right. Counting and inserting happen in one short transaction that holds
+ * per-account and per-IP advisory locks, so N parallel requests are counted one
+ * after the other: the (limit+1)th is blocked even if all N arrive at once.
+ * The locks are held only for the count and insert, never during the slow
+ * password hash.
+ *
+ * If the database cannot be reached the login proceeds (fail-open, so a
+ * database blip does not lock everyone out) and the failure is logged as
+ * event "login_throttle_unavailable" at error level.
+ */
+export async function reserveLoginAttempt(
   subject: string,
   ip: string | null,
+  userAgent: string | null,
   now: Date = new Date(),
 ): Promise<LoginThrottleResult> {
-  const since = new Date(now.getTime() - LOGIN_WINDOW_MS);
   try {
-    const subjectMatch = eq(authEventsTable.userId, subject);
-    const scope = ip ? or(subjectMatch, eq(authEventsTable.ip, ip)) : subjectMatch;
-    const pair = ip
-      ? sql`count(*) filter (where ${authEventsTable.userId} = ${subject} and ${authEventsTable.ip} = ${ip})`
-      : sql`0`;
-    const pairOldest = ip
-      ? sql`min(${authEventsTable.createdAt}) filter (where ${authEventsTable.userId} = ${subject} and ${authEventsTable.ip} = ${ip})`
-      : sql`null`;
-    const byIp = ip
-      ? sql`count(*) filter (where ${authEventsTable.ip} = ${ip})`
-      : sql`0`;
-    const byIpOldest = ip
-      ? sql`min(${authEventsTable.createdAt}) filter (where ${authEventsTable.ip} = ${ip})`
-      : sql`null`;
-    const rows = await db
-      .select({
-        pair: sql<number>`${pair}::int`,
-        pairOldest: sql<Date | null>`${pairOldest}`,
-        account: sql<number>`count(*) filter (where ${authEventsTable.userId} = ${subject})::int`,
-        accountOldest: sql<Date | null>`min(${authEventsTable.createdAt}) filter (where ${authEventsTable.userId} = ${subject})`,
-        byIp: sql<number>`${byIp}::int`,
-        byIpOldest: sql<Date | null>`${byIpOldest}`,
-      })
-      .from(authEventsTable)
-      .where(
-        and(
-          eq(authEventsTable.type, "login_failed"),
-          gte(authEventsTable.createdAt, since),
-          scope,
-        ),
-      );
-    const r = rows[0];
-    if (!r) return { blocked: false };
-
-    const waits: number[] = [];
-    const consider = (count: number, limit: number, oldest: Date | string | null) => {
-      if (count >= limit && oldest) {
-        const liftsAt = new Date(oldest).getTime() + LOGIN_WINDOW_MS;
-        waits.push(Math.max(1, Math.ceil((liftsAt - now.getTime()) / 1000)));
+    return await db.transaction(async (tx) => {
+      const keys = [`login:acct:${subject}`];
+      if (ip) keys.push(`login:ip:${ip}`);
+      keys.sort(); // fixed order, so two requests can never deadlock
+      for (const key of keys) {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
       }
-    };
-    consider(Number(r.pair), LOGIN_MAX_PER_ACCOUNT_AND_IP, r.pairOldest);
-    consider(Number(r.account), LOGIN_MAX_PER_ACCOUNT, r.accountOldest);
-    consider(Number(r.byIp), LOGIN_MAX_PER_IP, r.byIpOldest);
-    if (waits.length === 0) return { blocked: false };
-    return { blocked: true, retryAfterSeconds: Math.max(...waits) };
-  } catch {
-    // If the counter cannot be read, let the login proceed rather than lock
-    // every user out. The failure itself is still recorded below.
-    return { blocked: false };
+      const decision = await countFailures(tx, subject, ip, now);
+      if (decision.blocked) return decision;
+      const id = randomUUID();
+      await tx.insert(authEventsTable).values({
+        id,
+        userId: subject,
+        type: "login_failed",
+        ip,
+        userAgent,
+      });
+      return { blocked: false as const, reservationId: id };
+    });
+  } catch (err) {
+    logger.error(
+      { event: "login_throttle_unavailable", err: err instanceof Error ? err.message : String(err) },
+      "login throttle could not be checked; allowing the login (fail-open)",
+    );
+    return { blocked: false, reservationId: null };
   }
+}
+
+/** The password was correct: this attempt is not a failure, stop counting it. */
+export async function releaseLoginAttempt(reservationId: string | null): Promise<void> {
+  if (!reservationId) return;
+  try {
+    await db
+      .update(authEventsTable)
+      .set({ type: "login_attempt_ok" })
+      .where(and(eq(authEventsTable.id, reservationId), eq(authEventsTable.type, "login_failed")));
+  } catch (err) {
+    logger.error(
+      { event: "login_throttle_release_failed", err: err instanceof Error ? err.message : String(err) },
+      "could not release a login attempt reservation",
+    );
+  }
+}
+
+async function countFailures(
+  exec: Executor,
+  subject: string,
+  ip: string | null,
+  now: Date,
+): Promise<{ blocked: false } | { blocked: true; retryAfterSeconds: number }> {
+  const since = new Date(now.getTime() - LOGIN_WINDOW_MS);
+  const subjectMatch = eq(authEventsTable.userId, subject);
+  const scope = ip ? or(subjectMatch, eq(authEventsTable.ip, ip)) : subjectMatch;
+  const pair = ip
+    ? sql`count(*) filter (where ${authEventsTable.userId} = ${subject} and ${authEventsTable.ip} = ${ip})`
+    : sql`0`;
+  const pairOldest = ip
+    ? sql`min(${authEventsTable.createdAt}) filter (where ${authEventsTable.userId} = ${subject} and ${authEventsTable.ip} = ${ip})`
+    : sql`null`;
+  const byIp = ip ? sql`count(*) filter (where ${authEventsTable.ip} = ${ip})` : sql`0`;
+  const byIpOldest = ip
+    ? sql`min(${authEventsTable.createdAt}) filter (where ${authEventsTable.ip} = ${ip})`
+    : sql`null`;
+  const rows = await exec
+    .select({
+      pair: sql<number>`${pair}::int`,
+      pairOldest: sql<Date | null>`${pairOldest}`,
+      account: sql<number>`count(*) filter (where ${authEventsTable.userId} = ${subject})::int`,
+      accountOldest: sql<Date | null>`min(${authEventsTable.createdAt}) filter (where ${authEventsTable.userId} = ${subject})`,
+      byIp: sql<number>`${byIp}::int`,
+      byIpOldest: sql<Date | null>`${byIpOldest}`,
+    })
+    .from(authEventsTable)
+    .where(
+      and(
+        eq(authEventsTable.type, "login_failed"),
+        gte(authEventsTable.createdAt, since),
+        scope,
+      ),
+    );
+  const r = rows[0];
+  if (!r) return { blocked: false };
+
+  const waits: number[] = [];
+  const consider = (count: number, limit: number, oldest: Date | string | null) => {
+    if (count >= limit && oldest) {
+      const liftsAt = new Date(oldest).getTime() + LOGIN_WINDOW_MS;
+      waits.push(Math.max(1, Math.ceil((liftsAt - now.getTime()) / 1000)));
+    }
+  };
+  consider(Number(r.pair), LOGIN_MAX_PER_ACCOUNT_AND_IP, r.pairOldest);
+  consider(Number(r.account), LOGIN_MAX_PER_ACCOUNT, r.accountOldest);
+  consider(Number(r.byIp), LOGIN_MAX_PER_IP, r.byIpOldest);
+  if (waits.length === 0) return { blocked: false };
+  return { blocked: true, retryAfterSeconds: Math.max(...waits) };
 }
