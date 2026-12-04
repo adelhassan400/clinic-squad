@@ -248,10 +248,14 @@ export default function RegisterPage() {
             <Link href="/privacy" className="underline hover:text-foreground">{lang === "ar" ? "سياسة الخصوصية" : "Privacy Policy"}</Link>
             {lang === "ar" ? "." : "."}
           </p>
+
+          {/* On phones the support button sits in the flow after the form: a fixed
+              button at the bottom corner covered the top-right of the submit
+              control at some scroll positions. From the sm breakpoint up it stays
+              fixed in the bottom corner, unchanged. */}
+          <WhatsAppSupportButton className="static mt-6 ms-auto sm:fixed sm:mt-0" />
         </div>
       </div>
-
-      <WhatsAppSupportButton />
     </div>
   );
 }
