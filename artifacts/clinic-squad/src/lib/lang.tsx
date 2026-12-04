@@ -137,6 +137,7 @@ const translations: Record<string, Record<Lang, string>> = {
   "common.day": { en: "day", ar: "يوم" },
   "common.days": { en: "days", ar: "أيام" },
   "common.upgradeNow": { en: "Upgrade Now", ar: "ترقية الآن" },
+  "common.whatsappSupport": { en: "Chat with us on WhatsApp", ar: "تحدث معنا عبر واتساب" },
   "common.all": { en: "All", ar: "الكل" },
   "common.cancel": { en: "Cancel", ar: "إلغاء" },
   "common.close": { en: "Close", ar: "إغلاق" },

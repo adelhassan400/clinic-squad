@@ -7,6 +7,7 @@ import { useLang } from "@/lib/lang";
 import { useQuery } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { WhatsAppSupportButton } from "@/components/WhatsAppSupportButton";
 import {
   Shield, Users, Calendar, TrendingUp, CheckCircle,
   ArrowRight, Sun, Moon, Zap, Lock, Globe, PhoneCall,
@@ -393,6 +394,8 @@ export default function LandingPage() {
           </div>
         </div>
       </footer>
+
+      <WhatsAppSupportButton />
     </div>
   );
 }
