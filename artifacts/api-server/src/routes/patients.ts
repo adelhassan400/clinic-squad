@@ -285,6 +285,16 @@ router.patch("/:patientId", async (req: any, res) => {
     if (error.message === "Patient is already marked paid") {
       return res.status(409).json({ error: error.message });
     }
+    // A1 (legacy visits): the payment cannot be tied to a single visit, so the
+    // desk gets the reason and reconciles the rows instead of retrying.
+    if (
+      error.message ===
+        "This patient has more than one legacy cash row without a visit for this shift, so the payment cannot be tied to a single visit. Reconcile those rows before collecting." ||
+      error.message ===
+        "The legacy cash row for this visit is already recorded as paid. Reconcile it before collecting again."
+    ) {
+      return res.status(409).json({ error: error.message });
+    }
     return res.status(500).json({ error: error.message });
   }
 });
