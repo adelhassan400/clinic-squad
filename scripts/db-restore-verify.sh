@@ -9,10 +9,9 @@
 #             schema (tables, columns, indexes, constraints, sequences) and, per
 #             table, the row count and a content hash.
 #
-# STRICT=1 (default) fails on any row difference. STRICT=0 (used for the nightly
-# check against live production, which keeps changing after the dump) only warns
-# about row differences; a restore error, a missing table or a schema difference
-# always fails.
+# STRICT=1 (default) fails on any row difference. STRICT=0 only warns about row
+# differences, for when the comparison database keeps changing after the dump was
+# taken; a restore error, a missing table or a schema difference always fails.
 #
 # Needs: openssl, gzip, psql (17 or newer, to read a pg_dump 17 file).
 set -euo pipefail
