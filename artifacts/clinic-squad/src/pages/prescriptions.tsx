@@ -9,7 +9,6 @@ import {
   useListPrescriptions,
   useListPatients,
   useCreatePrescription,
-  useDeletePrescription,
   getListPrescriptionsQueryKey,
   getListPatientsQueryKey,
   type Prescription,
@@ -82,7 +81,6 @@ export function PrescriptionsContent({ initialPatientId, embedded }: Prescriptio
     phone: clinic?.phone ?? null,
     address: clinic?.address ?? null,
   };
-  const isAdmin = user?.role === "admin" || user?.role === "superadmin";
   const canPrescribe = canCreatePrescription(user?.role);
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -179,7 +177,6 @@ export function PrescriptionsContent({ initialPatientId, embedded }: Prescriptio
   });
 
   const createMutation = useCreatePrescription();
-  const deleteMutation = useDeletePrescription();
 
   const filtered = useMemo(() => {
     const list = data?.data ?? [];
@@ -249,17 +246,6 @@ export function PrescriptionsContent({ initialPatientId, embedded }: Prescriptio
         description: apiErrorText(err, t("presc.saveFailed")),
         variant: "destructive",
       });
-    }
-  }
-
-  async function handleDelete(id: string) {
-    if (!confirm(t("presc.confirmDelete"))) return;
-    try {
-      await deleteMutation.mutateAsync({ clinicId, prescriptionId: id });
-      await queryClient.invalidateQueries({ queryKey: getListPrescriptionsQueryKey(clinicId) });
-      toast({ title: t("presc.deleted") });
-    } catch (err: any) {
-      toast({ title: t("presc.failedDelete"), description: apiErrorText(err, t("presc.failedDelete")), variant: "destructive" });
     }
   }
 
@@ -617,18 +603,6 @@ export function PrescriptionsContent({ initialPatientId, embedded }: Prescriptio
                 >
                   <MessageCircle className="w-4 h-4" />
                 </Button>
-                {isAdmin && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8 text-destructive"
-                    onClick={() => handleDelete(p.id)}
-                    title={t("presc.delete")}
-                    data-testid={`delete-prescription-${p.id}`}
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </Button>
-                )}
               </div>
             </div>
           ))}
