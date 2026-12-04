@@ -18,6 +18,13 @@ import {
   verifyPassword,
   isLegacyPasswordHash,
 } from "../lib/auth-security.js";
+import {
+  reserveLoginAttempt,
+  releaseLoginAttempt,
+  getClientIp,
+  unknownLoginSubject,
+  THROTTLED_MESSAGE,
+} from "../lib/login-throttle.js";
 
 import { requireAuth } from "../middlewares/auth.js";
 import { z } from "zod";
@@ -62,10 +69,7 @@ type AuthEventType =
   | "email_verified";
 
 function clientIp(req: Request): string | null {
-  const fwd = req.headers["x-forwarded-for"];
-  if (typeof fwd === "string" && fwd.length > 0) return fwd.split(",")[0]!.trim();
-  if (Array.isArray(fwd) && fwd.length > 0) return fwd[0] ?? null;
-  return req.ip ?? null;
+  return getClientIp(req);
 }
 
 function userAgent(req: Request): string | null {
@@ -247,6 +251,12 @@ router.post("/verify-email", async (req, res) => {
     .json({ error: "Invalid verification link", code: "INVALID_VERIFICATION_TOKEN" });
 });
 
+let dummyHashPromise: Promise<string> | null = null;
+function dummyPasswordHash(): Promise<string> {
+  dummyHashPromise ??= hashPassword(randomBytes(16).toString("hex"));
+  return dummyHashPromise;
+}
+
 router.post("/login", async (req, res) => {
   const parsed = LoginUserBody.safeParse(req.body);
   if (!parsed.success) {
@@ -257,8 +267,24 @@ router.post("/login", async (req, res) => {
 
   const users = await db.select().from(usersTable).where(eq(usersTable.email, email)).limit(1);
   const user = users[0];
-  if (!user || !(await verifyPassword(password, user.passwordHash))) {
-    if (user) await recordAuthEvent(req, user.id, "login_failed");
+
+  // Brute-force protection: a sliding window per account+IP, per account and
+  // per IP. An unknown e-mail is tracked like a real one, so the response never
+  // reveals whether the account exists. See lib/login-throttle.ts.
+  const throttleSubject = user ? user.id : unknownLoginSubject(email);
+  const throttle = await reserveLoginAttempt(throttleSubject, getClientIp(req), userAgent(req));
+  if (throttle.blocked) {
+    res.setHeader("Retry-After", String(throttle.retryAfterSeconds));
+    return res.status(429).json({ error: THROTTLED_MESSAGE, code: "too_many_attempts" });
+  }
+
+  // For an unknown e-mail, still spend one password hash so timing does not
+  // reveal whether the account exists.
+  const passwordOk = user
+    ? await verifyPassword(password, user.passwordHash)
+    : (await verifyPassword(password, await dummyPasswordHash()), false);
+  if (!user || !passwordOk) {
+    // The attempt was already stored as a failure when it was reserved.
     return res.status(401).json({ error: "Invalid credentials" });
   }
 
@@ -274,19 +300,22 @@ router.post("/login", async (req, res) => {
     }
   }
 
+  // A blocked or unverified account does not get in, so the reserved attempt
+  // stays stored as a failure (it is released only once the login can succeed).
   if (user.isBlocked) {
-    await recordAuthEvent(req, user.id, "login_failed");
     return res.status(403).json({ error: "Account is blocked" });
   }
 
   if (!user.emailVerifiedAt) {
-    await recordAuthEvent(req, user.id, "login_failed");
     return res.status(403).json({
       error: "Email not verified. Please contact the support team via WhatsApp to get a verification link.",
       code: "email_not_verified",
       email: user.email,
     });
   }
+
+  // Right password on an account that can sign in: not a failure any more.
+  await releaseLoginAttempt(throttle.reservationId);
 
   let clinic = null;
   if (user.clinicId) {
