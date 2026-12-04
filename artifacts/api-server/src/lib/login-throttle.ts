@@ -31,18 +31,27 @@ export const LOGIN_MAX_PER_IP = 50;
 export const THROTTLED_MESSAGE = "Too many login attempts. Please try again later.";
 
 /**
- * The real client address. Vercel sets x-vercel-forwarded-for itself and a
- * caller cannot forge it; elsewhere fall back to the first x-forwarded-for hop.
+ * The client address, as Vercel reports it.
+ *
+ * Vercel's edge overwrites x-forwarded-for (a caller cannot supply its own;
+ * https://vercel.com/docs/headers/request-headers). In this deployment the
+ * browser talks to the frontend project, which proxies /api to the api-server
+ * project (see vercel.json), and the first x-forwarded-for hop has been seen to
+ * carry the real visitor address through that second hop. x-vercel-forwarded-for
+ * is only a fallback here: Vercel documents it as the same value, but its
+ * behaviour behind another proxy is not documented, so it is not trusted first.
  */
 export function getClientIp(req: Request): string | null {
+  const fwd = req.headers["x-forwarded-for"];
+  const fwdValue = Array.isArray(fwd) ? fwd[0] : fwd;
+  if (typeof fwdValue === "string" && fwdValue.trim().length > 0) {
+    return fwdValue.split(",")[0]!.trim();
+  }
   const vercel = req.headers["x-vercel-forwarded-for"];
   const vercelValue = Array.isArray(vercel) ? vercel[0] : vercel;
   if (typeof vercelValue === "string" && vercelValue.trim().length > 0) {
     return vercelValue.split(",")[0]!.trim();
   }
-  const fwd = req.headers["x-forwarded-for"];
-  if (typeof fwd === "string" && fwd.length > 0) return fwd.split(",")[0]!.trim();
-  if (Array.isArray(fwd) && fwd.length > 0) return fwd[0] ?? null;
   return req.ip ?? null;
 }
 
