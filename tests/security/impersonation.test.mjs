@@ -6,7 +6,9 @@
  *     that is: self-registered clinics own their clinic with role "doctor" or
  *     "manager", not the legacy literal "admin";
  *   - nobody but a superadmin can start one;
- *   - the session is read-only: it can read the clinic and cannot write;
+ *   - the session is read-only until the superadmin escalates it with a
+ *     reason; only then does it accept writes, and the escalation plus every
+ *     write that follows are audited;
  *   - starting and ending a session are both written to the audit log with the
  *     clinic, the owner, the superadmin and the reason.
  *
@@ -197,8 +199,7 @@ test("start and end are both written to the audit log", async () => {
   assert.ok(endRow.includes(clinic.email), `end row names the owner: ${endRow}`);
 });
 
-test("a blocked clinic or owner cannot be impersonated", async () => {
-  const clinic = await registerClinic("impersonate-blocked");
+test("a blocked clinic or owner cannot be impersonated", async () => {  const clinic = await registerClinic("impersonate-blocked");
   const superadmin = addSuperadmin(clinic.clinicId);
 
   sql(`UPDATE clinics SET status='blocked' WHERE id='${clinic.clinicId}'`);
@@ -216,4 +217,76 @@ test("a blocked clinic or owner cannot be impersonated", async () => {
   });
   assert.equal(blockedOwner.status, 409, JSON.stringify(blockedOwner.json));
   sql(`UPDATE users SET is_blocked=false WHERE id='${clinic.userId}'`);
+});
+
+test("escalation needs a reason, and then writes work and are audited", async () => {
+  const clinic = await registerClinic("impersonate-escalate");
+  const superadmin = addSuperadmin(clinic.clinicId);
+
+  const started = await api(`/admin/clinics/${clinic.clinicId}/impersonate`, {
+    method: "POST",
+    token: superadmin.token,
+    body: { reason: "customer reports a wrong balance" },
+  });
+  assert.equal(started.status, 200, JSON.stringify(started.json));
+  const readOnlyToken = started.json.token;
+
+  const noReason = await api("/support/escalate", { method: "POST", token: readOnlyToken, body: {} });
+  assert.equal(noReason.status, 400, JSON.stringify(noReason.json));
+  const shortReason = await api("/support/escalate", {
+    method: "POST",
+    token: readOnlyToken,
+    body: { reason: "fix" },
+  });
+  assert.equal(shortReason.status, 400, JSON.stringify(shortReason.json));
+  const stillBlocked = await api(`/clinics/${clinic.clinicId}/patients`, {
+    method: "POST",
+    token: readOnlyToken,
+    body: { name: "Should Not Exist", phone: "01000000043", age: 30 },
+  });
+  assert.equal(stillBlocked.status, 403, "an un-escalated session still refuses writes");
+  assert.equal(stillBlocked.json?.code, "impersonation_read_only");
+
+  const escalated = await api("/support/escalate", {
+    method: "POST",
+    token: readOnlyToken,
+    body: { reason: "fixing a wrong balance for ticket 4821" },
+  });
+  assert.equal(escalated.status, 200, JSON.stringify(escalated.json));
+  assert.equal(escalated.json.impersonation.readOnly, false);
+  assert.ok(escalated.json.token, "an escalated token is issued");
+
+  const escalateRow = sql(
+    `SELECT details FROM audit_logs WHERE admin_id='${superadmin.id}' AND action='IMPERSONATE_CLINIC_ESCALATE' ORDER BY created_at DESC LIMIT 1`,
+  );
+  assert.ok(escalateRow.includes(clinic.clinicId), `escalation row names the clinic: ${escalateRow}`);
+  assert.ok(escalateRow.includes(clinic.email), `escalation row names the owner: ${escalateRow}`);
+  assert.ok(escalateRow.includes("ticket 4821"), `escalation row keeps the reason: ${escalateRow}`);
+
+  const created = await api(`/clinics/${clinic.clinicId}/patients`, {
+    method: "POST",
+    token: escalated.json.token,
+    body: { name: "Escalated Fix", phone: "01000000044", age: 30 },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  assert.equal(
+    sql(`SELECT count(*) FROM patients WHERE clinic_id='${clinic.clinicId}'`),
+    "1",
+    "the escalated session actually writes",
+  );
+  const writeRow = sql(
+    `SELECT details FROM audit_logs WHERE admin_id='${superadmin.id}' AND action='IMPERSONATE_CLINIC_WRITE' ORDER BY created_at DESC LIMIT 1`,
+  );
+  assert.ok(writeRow.includes("/patients"), `write row names the action: ${writeRow}`);
+  assert.ok(writeRow.includes("ticket 4821"), `write row carries the escalation reason: ${writeRow}`);
+
+  const read = await api(`/clinics/${clinic.clinicId}/patients`, { token: escalated.json.token });
+  assert.equal(read.status, 200);
+
+  const notSupport = await api("/support/escalate", {
+    method: "POST",
+    token: clinic.token,
+    body: { reason: "trying to escalate a normal login" },
+  });
+  assert.equal(notSupport.status, 403, JSON.stringify(notSupport.json));
 });
