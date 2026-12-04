@@ -13,7 +13,14 @@
  *   - the day's total counts the visit once;
  *   - the ledger row carries the visit id, and the database itself refuses a
  *     second ledger row for the same visit;
- *   - two different visits on the same day still record separately.
+ *   - two different visits on the same day still record separately;
+ *   - a payment lands on the row bound to the visit being paid, never on the
+ *     newer open row of another visit for the same patient on the same day;
+ *   - a legacy visit (no visit id, ledger row with visit_id NULL) gets that row
+ *     linked to its visit inside the payment transaction, once, under
+ *     concurrency;
+ *   - two legacy rows for the same shift are refused with a clear message
+ *     instead of a guessed row or a second payment.
  *
  * Prerequisites: `pnpm --filter @workspace/api-server run build`, PostgreSQL with
  * the schema applied (drizzle-kit push), and DATABASE_URL pointing at a throwaway
@@ -190,4 +197,81 @@ test("two visits on the same day still record separately", async () => {
 
   const visitIds = sql(`select count(distinct visit_id) from cash_transactions where clinic_id='${owner.clinicId}' and status='paid'`);
   assert.ok(Number(visitIds) >= 3, `each paid visit keeps its own ledger row (got ${visitIds})`);
+});
+
+test("a payment lands on the visit's own ledger row, not another visit's newer row", async () => {
+  const patient = await newPatient("Two Visits One Day");
+  await checkIn(patient.id);
+  const visitA = sql(`select active_visit_id from patients where id='${patient.id}'`);
+  // Visit A finishes without being collected, then the patient comes back the
+  // same day: the second arrival writes a second visit id and a second row.
+  const completed = await api(A(`/patients/${patient.id}`), {
+    method: "PATCH",
+    token: owner.token,
+    body: { status: "completed" },
+  });
+  assert.equal(completed.status, 200, `completing visit A failed: ${JSON.stringify(completed.json)}`);
+  await checkIn(patient.id);
+  const visitB = sql(`select active_visit_id from patients where id='${patient.id}'`);
+  assert.ok(visitA && visitB && visitA !== visitB, "each arrival gets its own visit id");
+  assert.equal(Number(sql(`select count(*) from cash_transactions where patient_id='${patient.id}'`)), 2, "each visit keeps its own ledger row");
+  assert.equal(Number(sql(`select count(*) from cash_transactions where patient_id='${patient.id}' and status='unpaid'`)), 2);
+
+  // The desk collects for the earlier visit, still open in the queue. The API
+  // identifies the visit through patients.active_visit_id, so the fixture puts
+  // visit A back as the payable one. Row B is the newer row, which is exactly
+  // what a "newest open row for this patient" lookup would have taken.
+  sql(`update patients set active_visit_id='${visitA}', status='waiting', payment_status='unpaid', payment_amount='300.00' where id='${patient.id}'`);
+  assert.equal((await markPaid(patient.id)).status, 200, "the earlier visit can be collected");
+  assert.equal(sql(`select status from cash_transactions where visit_id='${visitA}'`), "paid", "visit A's own row is the one marked paid");
+  assert.equal(sql(`select status from cash_transactions where visit_id='${visitB}'`), "unpaid", "the other visit's row is untouched");
+
+  // Then the second visit is collected.
+  sql(`update patients set active_visit_id='${visitB}', status='waiting', payment_status='unpaid', payment_amount='300.00' where id='${patient.id}'`);
+  assert.equal((await markPaid(patient.id)).status, 200, "the second visit can still be collected");
+  assert.equal(sql(`select status from cash_transactions where visit_id='${visitB}'`), "paid");
+  assert.equal(Number(sql(`select count(*) from cash_transactions where patient_id='${patient.id}'`)), 2, "no third row is created");
+  assert.equal(Number(sql(`select sum(amount) from cash_transactions where patient_id='${patient.id}' and status='paid'`)), 600, "both collections are counted once each");
+});
+
+test("a legacy visit's unbound ledger row is linked to the visit, once, under concurrency", async () => {
+  const patient = await newPatient("Legacy Payer");
+  await checkIn(patient.id);
+  // Rewind the visit to its pre-migration shape: the ledger row has no visit id
+  // and the patient row has no active visit id.
+  sql(`update cash_transactions set visit_id=null where patient_id='${patient.id}'`);
+  sql(`update patients set active_visit_id=null, status='waiting', payment_status='unpaid', payment_amount='300.00' where id='${patient.id}'`);
+
+  const results = await Promise.all(Array.from({ length: 5 }, () => markPaid(patient.id)));
+  const ok = results.filter((r) => r.status === 200);
+  const conflict = results.filter((r) => r.status === 409);
+  assert.equal(ok.length, 1, `expected exactly one success: ${JSON.stringify(results.map((r) => [r.status, r.json]))}`);
+  assert.equal(conflict.length, 4, "the other four are rejected as already paid");
+
+  const visitId = sql(`select active_visit_id from patients where id='${patient.id}'`);
+  assert.ok(visitId, "the legacy visit gets an id");
+  assert.equal(Number(sql(`select count(*) from cash_transactions where patient_id='${patient.id}'`)), 1, "no second payment row is created");
+  const row = sql(`select status || '|' || coalesce(visit_id, 'NULL') from cash_transactions where patient_id='${patient.id}'`);
+  assert.equal(row, `paid|${visitId}`, "the existing legacy row is the one paid, and it now carries the visit id");
+  assert.equal(Number(sql(`select sum(amount) from cash_transactions where patient_id='${patient.id}' and status='paid'`)), 300);
+});
+
+test("two legacy rows without a visit are refused instead of guessed", async () => {
+  const patient = await newPatient("Ambiguous Legacy");
+  await checkIn(patient.id);
+  const shift = sql(`select shift_date from cash_transactions where patient_id='${patient.id}'`);
+  sql(`update cash_transactions set visit_id=null where patient_id='${patient.id}'`);
+  sql(`insert into cash_transactions (id,clinic_id,patient_id,visit_id,visit_type,amount,status,shift_date) values ('${randomUUID()}','${owner.clinicId}','${patient.id}',null,'New Consultation','200.00','unpaid','${shift}')`);
+  sql(`update patients set active_visit_id=null, status='waiting', payment_status='unpaid', payment_amount='300.00' where id='${patient.id}'`);
+
+  const results = await Promise.all(Array.from({ length: 3 }, () => markPaid(patient.id)));
+  assert.ok(
+    results.every((r) => r.status === 409),
+    `every request must be refused: ${JSON.stringify(results.map((r) => [r.status, r.json]))}`,
+  );
+  assert.match(String(results[0].json?.error ?? ""), /more than one legacy cash row/i, "the reason names the ambiguity");
+  assert.equal(sql(`select payment_status from patients where id='${patient.id}'`), "unpaid", "the patient stays unpaid");
+  assert.equal(sql(`select active_visit_id from patients where id='${patient.id}'`), "", "the minted visit id is rolled back");
+  assert.equal(Number(sql(`select count(*) from cash_transactions where patient_id='${patient.id}'`)), 2, "no payment row is added");
+  assert.equal(Number(sql(`select count(*) from cash_transactions where patient_id='${patient.id}' and status='paid'`)), 0, "neither legacy row is marked paid");
 });
