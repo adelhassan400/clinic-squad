@@ -6,7 +6,6 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import {
   useListPatients,
-  useDeletePatient,
   usePatchPatient,
   useListTeamMembers,
   useCreatePatient,
@@ -46,7 +45,6 @@ import {
   Plus,
   Search,
   Users,
-  Trash2,
   Eye,
   Loader2,
   MessageCircle,
@@ -205,7 +203,6 @@ export default function PatientsPage() {
     },
   );
 
-  const deleteMutation = useDeletePatient();
   const patchMutation = useCheckIn(clinicId);
   const createPatientMutation = useCreatePatient();
 
@@ -380,24 +377,6 @@ export default function PatientsPage() {
         onError: () =>
           toast({
             title: t("patients.toast.checkInFailed"),
-            variant: "destructive",
-          }),
-      },
-    );
-  };
-
-  const handleDelete = (patientId: string, name: string) => {
-    if (!confirm(`${t("patients.confirmDelete")} "${name}"?`)) return;
-    deleteMutation.mutate(
-      { clinicId, patientId },
-      {
-        onSuccess: () => {
-          toast({ title: t("patients.toast.deleted") });
-          qc.invalidateQueries({ queryKey: getListPatientsQueryKey(clinicId) });
-        },
-        onError: () =>
-          toast({
-            title: t("patients.toast.deleteFailed"),
             variant: "destructive",
           }),
       },
@@ -761,17 +740,6 @@ export default function PatientsPage() {
                             data-testid={`whatsapp-patient-${patient.id}`}
                           >
                             <MessageCircle className="w-3.5 h-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
-                            onClick={() =>
-                              handleDelete(patient.id, patient.name)
-                            }
-                            data-testid={`delete-patient-${patient.id}`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
                           </Button>
                         </div>
                       </div>
