@@ -59,8 +59,21 @@ commands older `psql` versions do not understand), the artifact zip from the Act
 run page, the passphrase, and a new EMPTY PostgreSQL database **on the same machine**.
 
 The script only accepts a database on this machine: `localhost`, `127.0.0.1`, `::1`
-or a local socket. Any other host is refused before a connection is opened, so it
-cannot reach production even by mistake.
+or a local socket. The check reads the whole connection URI, not just the hostname:
+
+- the URI must be `postgres://` or `postgresql://` for a single host; a host list
+  (`localhost,db.example.com`) is refused;
+- only three options are accepted: `sslmode`, `connect_timeout` and
+  `application_name`. `hostaddr`, `host`, `service`, `options`, `passfile`,
+  `sslcert`, `sslkey`, `sslrootcert`, `target_session_attrs` and everything else are
+  refused, because `hostaddr` and `service` can send a connection to another machine
+  while the URI still looks local;
+- libpq environment variables that could redirect a connection (`PGHOSTADDR`,
+  `PGHOST`, `PGSERVICE`, `PGOPTIONS`, `PGPASSWORD`, ...) are cleared before the first
+  connection.
+
+Any refusal happens before a connection is opened, so the script cannot reach
+production even by mistake.
 
 1. Create a new, empty database (never the live one).
 2. Run:
@@ -74,31 +87,68 @@ cannot reach production even by mistake.
    (for example a copy of the live one), pass it as a third argument. The script then
    compares the full schema definitions - tables, every column with its position,
    type, length, precision, nullability, default and identity, every index
-   definition, every constraint definition and every sequence - and a row count plus
-   SHA-256 content hash per table. Add `STRICT=0` if the source kept changing after
+   definition, every constraint definition, every sequence, views, row level
+   security flags and policies, triggers, functions (signature, result, language,
+   volatility, security definer and a SHA-256 of the body) and installed extensions -
+   and a row count plus SHA-256 content hash per table. Add `STRICT=0` if the source kept changing after
    the dump: row differences are then warnings, schema differences still fail.
 4. Pointing the application at the restored database (`DATABASE_URL` of the API
    project) is a production change. Do it only with the owner's explicit approval.
 
 Failure modes the script handles (each one has a test): wrong passphrase, truncated
 or damaged file, a target that is not empty, a schema definition that differs while
-the row counts are identical, restored data that differs from the source, and a
-database that is not on this machine. Failure modes it does not remove: a lost
+the row counts are identical, restored data that differs from the source, a database
+that is not on this machine, a URI that hides an external address in `hostaddr` or a
+host list, and a URI with an unexpected connection option. Failure modes it does not remove: a lost
 passphrase, an expired artifact, a `psql` older than 17, and a tampered artifact that
 still passes gzip (see the encryption section).
+
+## What the schema comparison covers, and what it does not
+
+Compared, as sorted definition lines, so a change shows up even when every row count
+is identical: tables; every column with position, type, type name, length, precision,
+scale, nullability, default and identity; indexes (full definition, so a changed
+predicate or operator class is visible); constraints (full definition); sequences
+(type, start, min, max, increment, cycle); views; row level security flags; policies;
+triggers; functions (identity arguments, result type, language, volatility, security
+definer, SHA-256 of the body); installed extensions and versions.
+
+**Not compared**, and therefore not protected by this check:
+
+- owners, grants and column privileges (`GRANT`/`REVOKE`), default privileges;
+- comments, tablespace and storage parameters, statistics targets;
+- the current value of each sequence (`last_value`), which the dump does set but this
+  comparison ignores;
+- data inside large objects;
+- any schema other than `public`, including table content outside it;
+- text search configurations, custom collations, domains and composite types,
+  publications and subscriptions, event triggers;
+- row level security `USING` expressions are compared as text, not as behaviour.
+
+The row comparison covers every table in `public` and hashes the whole row, so data
+differences are caught even when the counts match. What it does not prove is that the
+restored database behaves identically for the application: that needs a smoke test
+against the restored copy, which is a production-adjacent step and is not part of this
+change.
 
 ## How it is tested (synthetic data only)
 
 `tests/ops/backup-restore.test.mjs` (`pnpm run test:backup-restore`) creates three
-throwaway accounts with their clinics in a local database, takes a dump with the same
-pipeline as the workflow, and restores it into a new empty database. Safety guards
-run before anything else:
+throwaway accounts with their clinics, takes a dump with the same pipeline as the
+workflow, and restores it into a new empty database. Safety guards run before
+anything else:
 
-- `DATABASE_URL` must be a **local** host (`localhost`, `127.0.0.1`, `::1`); any
-  other host is refused, and nothing is connected;
+- `DATABASE_URL` must be a **local** host (`localhost`, `127.0.0.1`, `::1`) with no
+  connection option other than `sslmode`, `connect_timeout` and `application_name`;
+  anything else is refused, and nothing is connected;
 - the database name must contain `test` (for example `cs_test`), so a shared or
   production database name cannot be used by accident;
-- `NODE_ENV=production` is refused.
+- `NODE_ENV=production` is refused;
+- the database named in `DATABASE_URL` is used **only as a schema template**. The test
+  copies it into a temporary database, does all the seeding, dumping and restoring
+  there, and drops it at the end. It prints a fingerprint of the template database
+  (a dump hash covering schema, data and sequence values) taken before and after the
+  run, and fails if the two differ.
 
 Cases:
 
@@ -110,11 +160,17 @@ Cases:
 6. a schema difference with identical row counts is caught (an added index and a
    changed column default);
 7. data in the source that the backup does not have is detected (strict mode fails,
-   `STRICT=0` warns).
+   `STRICT=0` warns), and the synthetic user it edits is put back in a `finally`;
+8. a local-looking URI with `?hostaddr=8.8.8.8` is refused;
+9. a URI listing two hosts is refused;
+10. `?service=` and `?options=` are refused;
+11. `PGHOSTADDR`/`PGHOST`/`PGSERVICE` in the environment cannot redirect the
+    connection: a restore still verifies locally;
+12. the template database fingerprint is identical before and after the run.
 
-Cleanup: the test drops every temporary database it created, deletes the synthetic
-users and clinics it seeded, prints how many rows were left behind, and fails if any
-remain. Result on PostgreSQL 17.12: 8 of 8 pass. Before this change there was no
+Cleanup: the test drops every temporary database it created (including the seeded
+copy), prints how many were left behind and fails if any remain, and fails if the
+template database changed. Result on PostgreSQL 17.12: 12 of 12 pass. Before this change there was no
 restore script and no restore test: the backup was only checked to decrypt and be
 valid gzip. The seeded data is small, so most tables are empty in the test. It proves
 the pipeline and the schema round trip, not the content of every production table.
