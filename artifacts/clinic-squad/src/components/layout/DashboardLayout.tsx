@@ -28,7 +28,7 @@ type NavItem = NavLeaf | { group: string; labelKey: string; icon: React.Componen
 type ImpersonatorReturnSession = { user: AuthUser; clinic: AuthClinic | null; token: string };
 
 export function DashboardLayout({ children }: Props) {
-  const { user, clinic, logout, login } = useAuth();
+  const { user, clinic, logout, login, token } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { t, dir } = useLang();
   const [location] = useLocation();
@@ -52,9 +52,66 @@ export function DashboardLayout({ children }: Props) {
 
   const exitImpersonation = () => {
     if (!returnSession) return;
+    // Record the end of the support session with the superadmin's own token,
+    // before the impersonated session is replaced.
+    const supportClinicId = returnSession.clinic?.id ?? clinic?.id;
+    if (supportClinicId) {
+      void fetch(`/api/admin/clinics/${supportClinicId}/impersonate/end`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${returnSession.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({}),
+      }).catch(() => undefined);
+    }
     login(returnSession.user, returnSession.clinic, returnSession.token);
     localStorage.removeItem("clinicsquad_impersonator_return");
     window.location.assign("/platform-clinics");
+  };
+
+  // A support session starts read-only. The superadmin can escalate it from
+  // inside the session by giving a reason, which is audited before any write
+  // is allowed; the escalated token is what carries that reason.
+  const supportSessionReadOnly = (() => {
+    if (!returnSession || !token) return false;
+    try {
+      const b64 = token.split(".")[0].replace(/-/g, "+").replace(/_/g, "/");
+      const claims = JSON.parse(atob(b64)) as { imp?: { ro?: boolean } };
+      return claims?.imp?.ro === true;
+    } catch {
+      return false;
+    }
+  })();
+  const [escalating, setEscalating] = useState(false);
+  const escalateSupportSession = async () => {
+    if (!user || !token) return;
+    const reason = window.prompt(
+      "Reason for enabling write access in this support session (required):",
+    );
+    if (reason === null) return;
+    if (reason.trim().length < 5) {
+      window.alert("Please give a reason of at least 5 characters.");
+      return;
+    }
+    setEscalating(true);
+    try {
+      const res = await fetch("/api/support/escalate", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.token) {
+        throw new Error(data?.error ?? "Could not enable write access");
+      }
+      login(user, clinic, data.token);
+      window.location.reload();
+    } catch (error: any) {
+      window.alert(error?.message ?? "Could not enable write access");
+    } finally {
+      setEscalating(false);
+    }
   };
 
   const isSuperAdmin = user?.role === "superadmin";
@@ -325,7 +382,16 @@ export function DashboardLayout({ children }: Props) {
         {returnSession && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-primary/20 bg-primary/10 px-4 py-2 text-sm text-foreground">
             <span>{t("impersonation.viewingAs")} <strong>{user?.name}</strong></span>
-            <Button size="sm" variant="outline" onClick={exitImpersonation}>{t("impersonation.returnToAdmin")}</Button>
+            <div className="flex items-center gap-2">
+              {supportSessionReadOnly ? (
+                <Button size="sm" variant="secondary" onClick={escalateSupportSession} disabled={escalating} data-testid="button-escalate-support-session">
+                  {escalating ? "Enabling write access…" : "Enable write access"}
+                </Button>
+              ) : (
+                <span className="text-xs font-medium text-destructive">Write access enabled for this session</span>
+              )}
+              <Button size="sm" variant="outline" onClick={exitImpersonation}>{t("impersonation.returnToAdmin")}</Button>
+            </div>
           </div>
         )}
         {/* Top bar */}

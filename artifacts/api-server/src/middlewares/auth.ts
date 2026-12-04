@@ -1,7 +1,8 @@
 import type { Request, Response, NextFunction } from "express";
 import { eq } from "drizzle-orm";
-import { db, clinicsTable, usersTable } from "@workspace/db";
-import { verifyToken } from "../lib/auth-security.js";
+import { db, clinicsTable, usersTable, auditLogsTable } from "@workspace/db";
+import { randomUUID } from "node:crypto";
+import { verifyTokenClaims, type ImpersonationClaim } from "../lib/auth-security.js";
 import { canAccessFinance, canCollectPayment, isPreActivationClinicStatus } from "../lib/access-policy.js";
 
 export interface AuthedUser {
@@ -10,6 +11,8 @@ export interface AuthedUser {
   name: string;
   role: string;
   clinicId: string;
+  /** Set when this request carries a superadmin support session. */
+  impersonation?: ImpersonationClaim | null;
 }
 
 declare global {
@@ -26,11 +29,12 @@ async function resolveUser(req: Request, res: Response): Promise<AuthedUser | nu
     res.status(401).json({ error: "Unauthorized" });
     return null;
   }
-  const userId = verifyToken(header.slice("Bearer ".length));
-  if (!userId) {
+  const claims = verifyTokenClaims(header.slice("Bearer ".length));
+  if (!claims) {
     res.status(401).json({ error: "Invalid token" });
     return null;
   }
+  const userId = claims.userId;
   const rows = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
   const user = rows[0];
   if (!user) {
@@ -55,7 +59,44 @@ async function resolveUser(req: Request, res: Response): Promise<AuthedUser | nu
     name: user.name,
     role: user.role,
     clinicId: user.clinicId,
+    impersonation: claims.impersonation,
   };
+}
+
+/**
+ * A read-only support session may read clinic data and nothing else. The
+ * block sits in requireAuth so every authenticated route inherits it. The
+ * escalation endpoint itself is exempt: that is how a session stops being
+ * read-only.
+ */
+const SUPPORT_ESCALATE_PATH = "/api/support/escalate";
+
+function isReadOnlyImpersonation(req: Request): boolean {
+  if (!req.authUser?.impersonation?.readOnly) return false;
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method.toUpperCase())) return false;
+  return req.originalUrl.split("?")[0] !== SUPPORT_ESCALATE_PATH;
+}
+
+/**
+ * Every write made inside an escalated support session is recorded, so the
+ * audit log shows which actions followed the escalation and why. The row is
+ * written before the handler runs: it records the attempted action, not its
+ * outcome.
+ */
+async function recordEscalatedWrite(req: Request): Promise<void> {
+  const impersonation = req.authUser?.impersonation;
+  if (!impersonation || impersonation.readOnly) return;
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method.toUpperCase())) return;
+  await db.insert(auditLogsTable).values({
+    id: randomUUID(),
+    adminId: impersonation.by,
+    adminEmail: req.authUser!.email,
+    action: "IMPERSONATE_CLINIC_WRITE",
+    details:
+      `${req.method.toUpperCase()} ${req.originalUrl.split("?")[0]} as ` +
+      `${req.authUser!.email} (${req.authUser!.id}) in clinic ${req.authUser!.clinicId}` +
+      (impersonation.reason ? ` - escalated for: ${impersonation.reason}` : ""),
+  });
 }
 
 export async function requireAuth(
@@ -66,6 +107,14 @@ export async function requireAuth(
   const user = await resolveUser(req, res);
   if (!user) return;
   req.authUser = user;
+  if (isReadOnlyImpersonation(req)) {
+    res.status(403).json({
+      error: "This support session is read-only",
+      code: "impersonation_read_only",
+    });
+    return;
+  }
+  await recordEscalatedWrite(req);
   next();
 }
 
