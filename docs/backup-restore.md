@@ -68,6 +68,14 @@ or a local socket. The check reads the whole connection URI, not just the hostna
   `sslcert`, `sslkey`, `sslrootcert`, `target_session_attrs` and everything else are
   refused, because `hostaddr` and `service` can send a connection to another machine
   while the URI still looks local;
+- libpq percent-decodes a URI before it reads it, so this check does too. Any
+  percent-encoding in the host or port is refused outright (`localhost%2Cdb.example.com`,
+  `%6cocalhost`, `localhost%3A5432`), because decoding it is exactly how a host list or
+  another address could hide behind a local-looking name. Parameter names and values
+  are decoded first and then matched: `?%68ostaddr=8.8.8.8` decodes to `hostaddr` and
+  is refused as an unknown option, and an allowed option must also have a valid value
+  (`sslmode` one of the six libpq modes, `connect_timeout` digits only,
+  `application_name` letters, digits, `_`, `.` and `-` only);
 - libpq environment variables that could redirect a connection (`PGHOSTADDR`,
   `PGHOST`, `PGSERVICE`, `PGOPTIONS`, `PGPASSWORD`, ...) are cleared before the first
   connection.
@@ -82,7 +90,11 @@ production even by mistake.
      clinicsquad_backup_YYYY-MM-DD_HH-MM-SS.sql.gz.enc  "$EMPTY_DATABASE_URL"
    ```
    It decrypts, decompresses and restores in one transaction, so a failure leaves
-   nothing half restored. It refuses to run if the target already has any table.
+   nothing half restored. It refuses to run if the target already holds any user
+   object: a table, view, materialized view, sequence, function, domain, enum or
+   composite type, an extra schema, or an extension other than `plpgsql`. A leftover
+   function or type can make the dump fail halfway, and a leftover object of the same
+   name would silently sit next to the restored data, so none of them is allowed.
 3. Read the per-table row counts it prints. To also compare with another database
    (for example a copy of the live one), pass it as a third argument. The script then
    compares the full schema definitions - tables, every column with its position,
@@ -125,6 +137,14 @@ definer, SHA-256 of the body); installed extensions and versions.
   publications and subscriptions, event triggers;
 - row level security `USING` expressions are compared as text, not as behaviour.
 
+The empty-target check has its own limits: it looks at one database, so objects in
+another database on the same server are invisible to it; it does not compare the
+target's encoding, collation or locale with the source; it does not look at objects
+owned by other roles in schemas it treats as system schemas; and it cannot tell a
+`public` schema that already has a different owner or different grants, because a
+schema itself is not counted. It does catch the objects that would actually collide
+with a restore.
+
 The row comparison covers every table in `public` and hashes the whole row, so data
 differences are caught even when the counts match. What it does not prove is that the
 restored database behaves identically for the application: that needs a smoke test
@@ -161,16 +181,21 @@ Cases:
    changed column default);
 7. data in the source that the backup does not have is detected (strict mode fails,
    `STRICT=0` warns), and the synthetic user it edits is put back in a `finally`;
-8. a local-looking URI with `?hostaddr=8.8.8.8` is refused;
-9. a URI listing two hosts is refused;
-10. `?service=` and `?options=` are refused;
-11. `PGHOSTADDR`/`PGHOST`/`PGSERVICE` in the environment cannot redirect the
+8. a target that holds a function, a schema or a sequence but no tables is refused;
+9. a local-looking URI with `?hostaddr=8.8.8.8` is refused;
+10. a URI listing two hosts is refused;
+11. `?service=` and `?options=` are refused;
+12. percent-encoded forms are refused: `localhost%2Cdb.example.com`, `%6cocalhost`,
+    `localhost%3A5432` and `?%68ostaddr=8.8.8.8`;
+13. the allowed options still work (`?sslmode=disable&connect_timeout=10` restores
+    and verifies);
+14. `PGHOSTADDR`/`PGHOST`/`PGSERVICE` in the environment cannot redirect the
     connection: a restore still verifies locally;
-12. the template database fingerprint is identical before and after the run.
+15. the template database fingerprint is identical before and after the run.
 
 Cleanup: the test drops every temporary database it created (including the seeded
 copy), prints how many were left behind and fails if any remain, and fails if the
-template database changed. Result on PostgreSQL 17.12: 12 of 12 pass. Before this change there was no
+template database changed. Result on PostgreSQL 17.12: 15 of 15 pass. Before this change there was no
 restore script and no restore test: the backup was only checked to decrypt and be
 valid gzip. The seeded data is small, so most tables are empty in the test. It proves
 the pipeline and the schema round trip, not the content of every production table.
