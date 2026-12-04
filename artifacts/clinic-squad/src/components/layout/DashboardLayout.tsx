@@ -52,6 +52,19 @@ export function DashboardLayout({ children }: Props) {
 
   const exitImpersonation = () => {
     if (!returnSession) return;
+    // Record the end of the support session with the superadmin's own token,
+    // before the impersonated session is replaced.
+    const supportClinicId = returnSession.clinic?.id ?? clinic?.id;
+    if (supportClinicId) {
+      void fetch(`/api/admin/clinics/${supportClinicId}/impersonate/end`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${returnSession.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({}),
+      }).catch(() => undefined);
+    }
     login(returnSession.user, returnSession.clinic, returnSession.token);
     localStorage.removeItem("clinicsquad_impersonator_return");
     window.location.assign("/platform-clinics");
