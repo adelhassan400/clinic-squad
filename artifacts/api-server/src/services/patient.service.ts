@@ -355,6 +355,10 @@ export class PatientService {
       const now = new Date();
       const shiftDate = formatEgyptDate(now);
       const appointmentId = appointment?.id ?? randomUUID();
+      // One visit id per arrival. The cash ledger row carries it, and the unique
+      // index on cash_transactions (clinic_id, visit_id) makes a second ledger
+      // row for the same visit impossible (audit finding A1).
+      const visitId = randomUUID();
       const paymentMethod = cashCollected
         ? "cash"
         : prepaid
@@ -366,6 +370,7 @@ export class PatientService {
           status: "waiting",
           checkedInAt: now,
           activeAppointmentId: appointmentId,
+          activeVisitId: visitId,
           visitType,
           assignedDoctorId: doctorId,
           paymentStatus: finalPaymentStatus,
@@ -416,6 +421,7 @@ export class PatientService {
             id: randomUUID(),
             clinicId,
             patientId: patient.id,
+            visitId,
             doctorId,
             collectedBy: actor.id,
             visitType,
@@ -519,6 +525,7 @@ export class PatientService {
         status: patientsTable.status,
         paymentStatus: patientsTable.paymentStatus,
         paymentAmount: patientsTable.paymentAmount,
+        activeVisitId: patientsTable.activeVisitId,
         assignedDoctorId: patientsTable.assignedDoctorId,
         visitType: patientsTable.visitType,
       })
@@ -666,6 +673,52 @@ export class PatientService {
 
     if (Object.keys(dbUpdates).length > 0) {
       await db.transaction(async (tx) => {
+        // A1 (double payment): lock the visit row before writing anything, then
+        // re-check "already paid" against the locked row. The check further up
+        // reads without a lock, so five parallel requests could all pass it and
+        // each record the same money (the audit saw five ledger rows and a day
+        // total of 1500 EGP for one 300 EGP visit). This second check cannot be
+        // raced: the row lock serialises the requests, so every request after
+        // the first sees status = paid and is rejected.
+        const [locked] = await tx
+          .select({
+            status: patientsTable.status,
+            paymentStatus: patientsTable.paymentStatus,
+            activeVisitId: patientsTable.activeVisitId,
+          })
+          .from(patientsTable)
+          .where(
+            and(
+              eq(patientsTable.id, patientId),
+              eq(patientsTable.clinicId, clinicId),
+            ),
+          )
+          .limit(1)
+          .for("update");
+        if (!locked) throw new Error("Patient not found");
+        if (
+          updates.status === "paid" &&
+          locked.status === "paid" &&
+          locked.paymentStatus === "paid"
+        ) {
+          throw new Error("Patient is already marked paid");
+        }
+        // Older visits have no visit id yet: give this one an id inside the same
+        // transaction so the ledger row below can be protected by the unique
+        // index on (clinic_id, visit_id) as well as by the lock.
+        let visitId = locked.activeVisitId;
+        if (updates.status === "paid" && !visitId) {
+          visitId = randomUUID();
+          await tx
+            .update(patientsTable)
+            .set({ activeVisitId: visitId })
+            .where(
+              and(
+                eq(patientsTable.id, patientId),
+                eq(patientsTable.clinicId, clinicId),
+              ),
+            );
+        }
         await tx
           .update(patientsTable)
           .set(dbUpdates)
@@ -717,6 +770,7 @@ export class PatientService {
                 id: randomUUID(),
                 clinicId,
                 patientId,
+                visitId: visitId ?? null,
                 doctorId: currentPatient.assignedDoctorId ?? null,
                 collectedBy: actor?.id ?? null,
                 visitType: currentPatient.visitType ?? "New Consultation",
