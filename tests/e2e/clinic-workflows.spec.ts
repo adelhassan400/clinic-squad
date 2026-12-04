@@ -48,8 +48,15 @@ test.describe("Appointments", () => {
     expect(update.status()).toBe(200);
     expect((await update.json()).date).toBe("2030-01-16");
 
-    const cancel = await api.delete(`/api/clinics/${clinicAdmin.clinicId}/appointments/${appointment.id}`, { headers: authHeaders(clinicAdmin.token) });
-    expect(cancel.status()).toBe(204);
+    // Permanent deletion is disabled: cancelling is a status change and the row stays.
+    const refused = await api.delete(`/api/clinics/${clinicAdmin.clinicId}/appointments/${appointment.id}`, { headers: authHeaders(clinicAdmin.token) });
+    expect(refused.status()).toBe(403);
+    const cancel = await api.put(`/api/clinics/${clinicAdmin.clinicId}/appointments/${appointment.id}`, {
+      headers: authHeaders(clinicAdmin.token),
+      data: { date: "2030-01-16", time: "11:00", status: "cancelled" },
+    });
+    expect(cancel.status()).toBe(200);
+    expect((await cancel.json()).status).toBe("cancelled");
 
     const checkIn = await api.post(`/api/clinics/${clinicAdmin.clinicId}/patients/register-and-queue`, {
       headers: authHeaders(clinicAdmin.token),
