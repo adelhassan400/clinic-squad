@@ -664,6 +664,17 @@ router.post("/clinics/bulk-action", async (req, res) => {
       if (updated) activated.push(updated);
     }
 
+    // Keep the batch summary entry as well: it is the one line that shows a
+    // whole activation batch at a glance in the platform logs, while the
+    // per-clinic ACTIVATE_CLINIC_TRIAL rows carry the trial detail.
+    await db.insert(auditLogsTable).values({
+      id: randomUUID(),
+      adminId: req.authUser!.id,
+      adminEmail: req.authUser!.email,
+      action: "BULK_ACTIVATE_CLINICS",
+      details: `Activated ${clinics.length} clinics: ${clinics.map((clinic) => clinic.name).join(", ")}`,
+    });
+
     return res.json({
       action,
       status: "active",
