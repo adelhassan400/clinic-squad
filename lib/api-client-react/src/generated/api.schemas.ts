@@ -103,6 +103,8 @@ export type CreateInvitationBodyRole =
   (typeof CreateInvitationBodyRole)[keyof typeof CreateInvitationBodyRole];
 
 export const CreateInvitationBodyRole = {
+  doctor: "doctor",
+  assistant: "assistant",
   secretary: "secretary",
   nurse: "nurse",
 } as const;
