@@ -37,16 +37,34 @@ function signPayload(payloadB64: string): string {
   return createHmac("sha256", tokenSecret()).update(payloadB64).digest("base64url");
 }
 
-export function generateToken(userId: string): string {
+export interface ImpersonationClaim {
+  /** Superadmin user id that started the support session. */
+  by: string;
+  /** True when the session may only read clinic data. */
+  readOnly: boolean;
+}
+
+export interface TokenClaims {
+  userId: string;
+  impersonation: ImpersonationClaim | null;
+}
+
+export function generateToken(userId: string, impersonation?: ImpersonationClaim): string {
   const now = Date.now();
-  const payloadB64 = Buffer.from(
-    JSON.stringify({ sub: userId, iat: now, exp: now + TOKEN_TTL_MS }),
-  ).toString("base64url");
+  const payload: Record<string, unknown> = { sub: userId, iat: now, exp: now + TOKEN_TTL_MS };
+  if (impersonation) {
+    payload.imp = { by: impersonation.by, ro: impersonation.readOnly === true };
+  }
+  const payloadB64 = Buffer.from(JSON.stringify(payload)).toString("base64url");
   return `${payloadB64}.${signPayload(payloadB64)}`;
 }
 
-/** Returns the authenticated user id, or null when the token is invalid or expired. */
-export function verifyToken(token: string): string | null {
+/**
+ * Full token claims: the authenticated user plus, for a support session, who
+ * started it and whether it is read-only. Returns null when the token is
+ * invalid or expired.
+ */
+export function verifyTokenClaims(token: string): TokenClaims | null {
   const dot = token.lastIndexOf(".");
   if (dot <= 0) return null;
   const payloadB64 = token.slice(0, dot);
@@ -59,13 +77,23 @@ export function verifyToken(token: string): string | null {
     const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as {
       sub?: unknown;
       exp?: unknown;
+      imp?: { by?: unknown; ro?: unknown };
     };
     if (typeof payload.sub !== "string" || payload.sub.length === 0) return null;
     if (typeof payload.exp !== "number" || payload.exp <= Date.now()) return null;
-    return payload.sub;
+    const impersonation =
+      payload.imp && typeof payload.imp.by === "string" && payload.imp.by.length > 0
+        ? { by: payload.imp.by, readOnly: payload.imp.ro === true }
+        : null;
+    return { userId: payload.sub, impersonation };
   } catch {
     return null;
   }
+}
+
+/** Returns the authenticated user id, or null when the token is invalid or expired. */
+export function verifyToken(token: string): string | null {
+  return verifyTokenClaims(token)?.userId ?? null;
 }
 
 /** SHA-256 hash used to store one-time tokens (reset / verification) at rest. */
