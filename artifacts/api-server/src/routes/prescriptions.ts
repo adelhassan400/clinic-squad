@@ -2,6 +2,7 @@ import { Router } from "express";
 import { CreatePrescriptionBody } from "@workspace/api-zod";
 import { requireClinicAccess, requireRole } from "../middlewares/auth.js";
 import { PrescriptionService } from "../services/prescription.service.js";
+import { rejectPermanentDelete } from "../lib/delete-policy.js";
 
 const router = Router({ mergeParams: true });
 router.use(requireClinicAccess);
@@ -75,18 +76,7 @@ router.get("/:prescriptionId", noManager, async (req: any, res) => {
   }
 });
 
-router.delete("/:prescriptionId", requireRole("admin", "doctor", "superadmin"), async (req: any, res) => {
-  try {
-    const { clinicId, prescriptionId } = req.params;
-    if (req.authUser?.clinicId !== clinicId && req.authUser?.role !== "superadmin") {
-      return res.status(403).json({ error: "Forbidden" });
-    }
-
-    await PrescriptionService.deletePrescription(clinicId, prescriptionId);
-    return res.status(204).send();
-  } catch (error: any) {
-    return res.status(500).json({ error: error.message });
-  }
-});
+// Permanent deletion is disabled for every role (see lib/delete-policy.ts).
+router.delete("/:prescriptionId", (_req: any, res) => rejectPermanentDelete(res));
 
 export default router;

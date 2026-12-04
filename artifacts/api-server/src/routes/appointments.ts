@@ -2,6 +2,7 @@ import { Router } from "express";
 import { CreateAppointmentBody, UpdateAppointmentBody } from "@workspace/api-zod";
 import { requireClinicAccess } from "../middlewares/auth.js";
 import { AppointmentService } from "../services/appointment.service.js";
+import { rejectPermanentDelete } from "../lib/delete-policy.js";
 
 const router = Router({ mergeParams: true });
 router.use(requireClinicAccess);
@@ -64,14 +65,7 @@ router.put("/:appointmentId", async (req: any, res) => {
   }
 });
 
-router.delete("/:appointmentId", async (req: any, res) => {
-  try {
-    const { clinicId, appointmentId } = req.params;
-    await AppointmentService.deleteAppointment(clinicId, appointmentId);
-    return res.status(204).send();
-  } catch (error: any) {
-    return res.status(500).json({ error: error.message });
-  }
-});
+// Permanent deletion is disabled for every role (see lib/delete-policy.ts).
+router.delete("/:appointmentId", (_req: any, res) => rejectPermanentDelete(res));
 
 export default router;

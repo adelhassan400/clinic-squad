@@ -4,6 +4,7 @@ import { db, labResultsTable, patientsTable } from "@workspace/db";
 import { CreateLabResultBody } from "@workspace/api-zod";
 import { randomUUID } from "crypto";
 import { requireClinicAccess, requireRole } from "../middlewares/auth.js";
+import { rejectPermanentDelete } from "../lib/delete-policy.js";
 
 const router = Router({ mergeParams: true });
 
@@ -92,20 +93,7 @@ router.post("/", async (req, res) => {
   return res.status(201).json(serialize(row));
 });
 
-router.delete("/:labResultId", async (req, res) => {
-  const clinicId = getParam(req.params, "clinicId");
-  const patientId = getParam(req.params, "patientId");
-  const labResultId = getParam(req.params, "labResultId");
-  await db
-    .delete(labResultsTable)
-    .where(
-      and(
-        eq(labResultsTable.id, labResultId),
-        eq(labResultsTable.patientId, patientId),
-        eq(labResultsTable.clinicId, clinicId),
-      ),
-    );
-  return res.status(204).send();
-});
+// Permanent deletion is disabled for every role (see lib/delete-policy.ts).
+router.delete("/:labResultId", (_req, res) => rejectPermanentDelete(res));
 
 export default router;

@@ -10,6 +10,7 @@ const AR: Record<string, string> = {
   "Invalid input": "البيانات المدخلة غير صالحة",
   "Clinic not found": "العيادة غير موجودة",
   "Forbidden": "ليس لديك صلاحية لهذا الإجراء",
+  "Permanent deletion is disabled": "الحذف النهائي معطّل. لا يمكن حذف هذا السجل.",
   "Unauthorized": "يرجى تسجيل الدخول أولاً",
   "Invalid token": "انتهت الجلسة، يرجى تسجيل الدخول مرة أخرى",
   "Patient not found": "المريض غير موجود",

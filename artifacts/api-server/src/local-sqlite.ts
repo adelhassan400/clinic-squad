@@ -361,10 +361,14 @@ app.put("/api/clinics/:clinicId/appointments/:appointmentId", (req, res) => {
   return res.json(appointmentResponse(database.prepare("SELECT * FROM appointments WHERE id = ?").get(req.params.appointmentId) as Record<string, unknown>));
 });
 
+// Permanent deletion is disabled here too, so the SQLite test server behaves
+// exactly like the PostgreSQL API (see lib/delete-policy.ts). Nothing is written.
 app.delete("/api/clinics/:clinicId/appointments/:appointmentId", (req, res) => {
   if (!clinicAccess(req, res, req.params.clinicId)) return;
-  database.prepare("UPDATE appointments SET status = 'cancelled', updated_at = ? WHERE id = ? AND clinic_id = ?").run(nowIso(), req.params.appointmentId, req.params.clinicId);
-  return res.status(204).end();
+  return res.status(403).json({
+    error: "Permanent deletion is disabled",
+    code: "PERMANENT_DELETE_DISABLED",
+  });
 });
 
 app.get("/api/clinics/:clinicId/cash-transactions/daily", (req, res) => {

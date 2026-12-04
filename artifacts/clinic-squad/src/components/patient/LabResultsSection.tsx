@@ -2,7 +2,6 @@ import { useRef, useState } from "react";
 import {
   useListLabResults,
   useCreateLabResult,
-  useDeleteLabResult,
   getListLabResultsQueryKey,
   type LabResult,
 } from "@workspace/api-client-react";
@@ -13,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useLang } from "@/lib/lang";
 import { apiErrorText } from "@/lib/error-i18n";
-import { FlaskConical, Plus, Paperclip, Download, Trash2, X, Loader2 } from "lucide-react";
+import { FlaskConical, Plus, Paperclip, Download, X, Loader2 } from "lucide-react";
 import { formatDate } from "@/lib/utils";
 
 interface Props {
@@ -52,7 +51,6 @@ export function LabResultsSection({ clinicId, patientId }: Props) {
   });
 
   const createMut = useCreateLabResult();
-  const deleteMut = useDeleteLabResult();
 
   const list = data?.data ?? [];
 
@@ -110,21 +108,6 @@ export function LabResultsSection({ clinicId, patientId }: Props) {
       toast({
         title: t("lab.failAdd"),
         description: apiErrorText(err, t("editp.tryAgain")),
-        variant: "destructive",
-      });
-    }
-  }
-
-  async function handleDelete(id: string) {
-    if (!confirm(t("lab.confirmDelete"))) return;
-    try {
-      await deleteMut.mutateAsync({ clinicId, patientId, labResultId: id });
-      await qc.invalidateQueries({ queryKey: getListLabResultsQueryKey(clinicId, patientId) });
-      toast({ title: t("lab.deleted") });
-    } catch (err: any) {
-      toast({
-        title: t("lab.failDelete"),
-        description: apiErrorText(err, t("lab.failDelete")),
         variant: "destructive",
       });
     }
@@ -271,7 +254,6 @@ export function LabResultsSection({ clinicId, patientId }: Props) {
                 <th className="text-left px-3 py-2.5">{t("lab.colTest")}</th>
                 <th className="text-left px-3 py-2.5">{t("lab.colResult")}</th>
                 <th className="text-left px-3 py-2.5">{t("lab.colAttachment")}</th>
-                <th className="text-right px-3 py-2.5"></th>
               </tr>
             </thead>
             <tbody>
@@ -300,18 +282,6 @@ export function LabResultsSection({ clinicId, patientId }: Props) {
                     ) : (
                       <span className="text-xs text-muted-foreground/60">—</span>
                     )}
-                  </td>
-                  <td className="px-3 py-2.5 text-right">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7 text-destructive"
-                      onClick={() => handleDelete(r.id)}
-                      title={t("lab.deleteTitle")}
-                      data-testid={`delete-lab-${r.id}`}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </Button>
                   </td>
                 </tr>
               ))}

@@ -779,17 +779,6 @@ export class PatientService {
     return this.getPatient(clinicId, patientId);
   }
 
-  static async deletePatient(clinicId: string, patientId: string) {
-    await db
-      .delete(patientsTable)
-      .where(
-        and(
-          eq(patientsTable.id, patientId),
-          eq(patientsTable.clinicId, clinicId),
-        ),
-      );
-  }
-
   private static async nextPatientCode(clinicId: string, tx: any = db) {
     const [lastPatient] = await tx
       .select({ code: patientsTable.code })

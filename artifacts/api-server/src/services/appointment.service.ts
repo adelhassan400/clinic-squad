@@ -135,12 +135,6 @@ export class AppointmentService {
     });
   }
 
-  static async deleteAppointment(clinicId: string, appointmentId: string) {
-    await db
-      .delete(appointmentsTable)
-      .where(and(eq(appointmentsTable.id, appointmentId), eq(appointmentsTable.clinicId, clinicId)));
-  }
-
   private static serialize(a: Appointment, patientVisitType: string | null) {
     return {
       id: a.id,
