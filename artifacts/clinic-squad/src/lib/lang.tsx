@@ -300,6 +300,7 @@ const translations: Record<string, Record<Lang, string>> = {
   "patients.doctor": { en: "Doctor", ar: "الطبيب" },
   "patients.selectDoctor": { en: "Select doctor", ar: "اختر الطبيب" },
   "patients.consultationPrice": { en: "Consultation price", ar: "سعر الكشف" },
+  "patients.priceNotConfigured": { en: "No price set - visit queued unpaid", ar: "لا يوجد سعر محدد - ستُضاف الزيارة كغير مدفوعة" },
   "patients.cashCollected": { en: "Cash collected", ar: "تم تحصيل النقد" },
   "patients.cashCollectedHint": { en: "Checked by default for standard cash visits.", ar: "محدد افتراضياً للزيارات النقدية المعتادة." },
   "patients.paymentException": { en: "Exception status", ar: "حالة الاستثناء" },
