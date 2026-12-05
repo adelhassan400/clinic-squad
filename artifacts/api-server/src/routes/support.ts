@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { db, auditLogsTable, clinicsTable, usersTable } from "@workspace/db";
 import { requireAuth } from "../middlewares/auth.js";
 import { generateToken } from "../lib/auth-security.js";
+import { SUPPORT_SESSION_ESCALATE_ACTION, supportSessionAuditPrefix } from "../lib/support-session.js";
 
 /**
  * Support-session escalation.
@@ -15,6 +16,9 @@ import { generateToken } from "../lib/auth-security.js";
  * write access is always an explicit, recorded decision rather than standing
  * access, and it travels with the token so every write made afterwards is
  * recorded against it.
+ *
+ * Escalation is one-way and does not extend the session: the new token keeps
+ * the same session id and the same session expiry as the read-only one.
  */
 const router = Router();
 
@@ -50,8 +54,9 @@ router.post("/escalate", requireAuth, async (req: any, res) => {
     id: randomUUID(),
     adminId: impersonation.by,
     adminEmail: superadmin?.email ?? req.authUser!.email,
-    action: "IMPERSONATE_CLINIC_ESCALATE",
+    action: SUPPORT_SESSION_ESCALATE_ACTION,
     details:
+      supportSessionAuditPrefix(impersonation.sessionId, clinic.id) +
       `Enabled write access for the support session on ${clinic.name} (${clinic.id}) as ` +
       `${req.authUser!.email} (${req.authUser!.id}) - reason: ${reason}`,
   });
@@ -60,16 +65,22 @@ router.post("/escalate", requireAuth, async (req: any, res) => {
     by: impersonation.by,
     readOnly: false,
     reason,
+    sessionId: impersonation.sessionId,
+    sessionExpiresAt: impersonation.sessionExpiresAt,
+    clinicId: impersonation.clinicId,
   });
 
   return res.json({
     token,
+    sessionId: impersonation.sessionId,
     impersonation: {
       active: true,
       readOnly: false,
       reason,
       clinicId: clinic.id,
       clinicName: clinic.name,
+      sessionId: impersonation.sessionId,
+      expiresAt: new Date(impersonation.sessionExpiresAt).toISOString(),
     },
   });
 });

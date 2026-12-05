@@ -1,8 +1,15 @@
 import { Router } from "express";
 import { randomBytes, randomUUID } from "crypto";
-import { and, eq, desc, inArray, or } from "drizzle-orm";
+import { and, eq, desc, inArray, like, or } from "drizzle-orm";
 import { requireAuth, requireRole } from "../middlewares/auth.js";
 import { generateToken, hashToken } from "../lib/auth-security.js";
+import {
+  SUPPORT_SESSION_END_ACTION,
+  SUPPORT_SESSION_START_ACTION,
+  SUPPORT_SESSION_TTL_MS,
+  newSupportSessionId,
+  supportSessionAuditPrefix,
+} from "../lib/support-session.js";
 import {
   db,
   clinicsTable,
@@ -477,14 +484,24 @@ router.post("/clinics/:clinicId/impersonate", async (req, res) => {
     typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 500) : "";
 
   // Support sessions are read-only: the superadmin sees the clinic as the
-  // owner sees it and cannot change a single record.
-  const token = generateToken(owner.id, { by: req.authUser!.id, readOnly: true });
+  // owner sees it and cannot change a single record. The session carries its
+  // own id and expiry, and both are re-checked on every request.
+  const sessionId = newSupportSessionId();
+  const sessionExpiresAt = Date.now() + SUPPORT_SESSION_TTL_MS;
+  const token = generateToken(owner.id, {
+    by: req.authUser!.id,
+    readOnly: true,
+    sessionId,
+    sessionExpiresAt,
+    clinicId: clinic.id,
+  });
   await db.insert(auditLogsTable).values({
     id: randomUUID(),
     adminId: req.authUser!.id,
     adminEmail: req.authUser!.email,
-    action: "IMPERSONATE_CLINIC_ADMIN",
+    action: SUPPORT_SESSION_START_ACTION,
     details:
+      supportSessionAuditPrefix(sessionId, clinic.id) +
       `Started a read-only support session for ${clinic.name} (${clinic.id}) as ` +
       `${owner.email} (${owner.id}, role ${owner.role})` +
       (reason ? ` - reason: ${reason}` : ""),
@@ -492,12 +509,15 @@ router.post("/clinics/:clinicId/impersonate", async (req, res) => {
 
   return res.json({
     token,
+    sessionId,
     impersonation: {
       active: true,
       readOnly: true,
       clinicId: clinic.id,
       clinicName: clinic.name,
       startedBy: req.authUser!.email,
+      sessionId,
+      expiresAt: new Date(sessionExpiresAt).toISOString(),
     },
     user: {
       id: owner.id,
@@ -531,6 +551,27 @@ router.post("/clinics/:clinicId/impersonate/end", async (req, res) => {
   const clinic = (await db.select().from(clinicsTable).where(eq(clinicsTable.id, clinicId)).limit(1))[0];
   if (!clinic) return res.status(404).json({ error: "Clinic not found" });
 
+  // Ending a session is what makes its token stop working, so the session has
+  // to be named: an end without one could not revoke anything in particular.
+  const sessionId =
+    typeof req.body?.sessionId === "string" ? req.body.sessionId.trim() : "";
+  if (!sessionId) {
+    return res.status(400).json({ error: "sessionId is required to end a support session" });
+  }
+  const started = await db
+    .select({ id: auditLogsTable.id })
+    .from(auditLogsTable)
+    .where(
+      and(
+        eq(auditLogsTable.action, SUPPORT_SESSION_START_ACTION),
+        like(auditLogsTable.details, `${supportSessionAuditPrefix(sessionId, clinic.id)}%`),
+      ),
+    )
+    .limit(1);
+  if (started.length === 0) {
+    return res.status(404).json({ error: "No support session with that id for this clinic" });
+  }
+
   const owner = (await db
     .select()
     .from(usersTable)
@@ -543,14 +584,15 @@ router.post("/clinics/:clinicId/impersonate/end", async (req, res) => {
     id: randomUUID(),
     adminId: req.authUser!.id,
     adminEmail: req.authUser!.email,
-    action: "IMPERSONATE_CLINIC_END",
+    action: SUPPORT_SESSION_END_ACTION,
     details:
+      supportSessionAuditPrefix(sessionId, clinic.id) +
       `Ended the support session for ${clinic.name} (${clinic.id}) as ` +
       `${owner?.email ?? "unknown owner"} (${owner?.id ?? clinic.ownerId})` +
       (reason ? ` - reason: ${reason}` : ""),
   });
 
-  return res.json({ ended: true, clinicId: clinic.id });
+  return res.json({ ended: true, clinicId: clinic.id, sessionId });
 });
 
 router.get("/clinics/:clinicId/detail", async (req, res) => {

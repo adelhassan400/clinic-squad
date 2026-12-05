@@ -25,7 +25,7 @@ interface Props {
 type NavLeaf = { href: string; labelKey: string; icon: React.ComponentType<{ className?: string }> };
 type NavItem = NavLeaf | { group: string; labelKey: string; icon: React.ComponentType<{ className?: string }>; children: NavLeaf[] };
 
-type ImpersonatorReturnSession = { user: AuthUser; clinic: AuthClinic | null; token: string };
+type ImpersonatorReturnSession = { user: AuthUser; clinic: AuthClinic | null; token: string; sessionId?: string };
 
 export function DashboardLayout({ children }: Props) {
   const { user, clinic, logout, login, token } = useAuth();
@@ -62,7 +62,7 @@ export function DashboardLayout({ children }: Props) {
           Authorization: `Bearer ${returnSession.token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ sessionId: returnSession.sessionId }),
       }).catch(() => undefined);
     }
     login(returnSession.user, returnSession.clinic, returnSession.token);
