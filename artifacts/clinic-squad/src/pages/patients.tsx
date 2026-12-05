@@ -691,8 +691,33 @@ export default function PatientsPage() {
                           {patient.phone}
                         </span>
                         <VisitTypeBadge type={patient.visitType} />
-                        <span data-testid={`patient-status-${patient.id}`}>
+                        <span className="flex flex-col items-start gap-1" data-testid={`patient-status-${patient.id}`}>
                           <StatusPill status={patient.status} />
+                          <span
+                            className={cn(
+                              "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                              patient.paymentStatus === "paid" &&
+                                "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                              patient.paymentStatus === "free" &&
+                                "border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300",
+                              patient.paymentStatus === "price_not_configured" &&
+                                "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300",
+                              (patient.paymentStatus ?? "unpaid") === "unpaid" &&
+                                "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300",
+                            )}
+                            data-testid={`payment-state-${patient.id}`}
+                            data-payment-state={patient.paymentStatus ?? "unpaid"}
+                          >
+                            {t(
+                              patient.paymentStatus === "paid"
+                                ? "checkout.paid"
+                                : patient.paymentStatus === "free"
+                                  ? "checkout.free"
+                                  : patient.paymentStatus === "price_not_configured"
+                                    ? "checkout.priceNotSet"
+                                    : "checkout.unpaid",
+                            )}
+                          </span>
                         </span>
                         <span className="text-xs text-muted-foreground">
                           {formatDate(patient.createdAt)}
