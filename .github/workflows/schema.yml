@@ -1,0 +1,85 @@
+name: Visits schema tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  schema:
+    name: Migration and schema tests on PostgreSQL 17
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cs
+          POSTGRES_PASSWORD: cs
+          POSTGRES_DB: cs
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # The only database this job ever talks to: the service container above.
+      # It is created empty for this run and thrown away when the job ends.
+      DATABASE_URL: postgres://cs:cs@127.0.0.1:5432/cs
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Confirm the temporary database answers
+        run: |
+          psql --version
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'select current_database(), version();'
+
+      - name: Build the database package
+        run: pnpm --filter @workspace/db run build
+
+      - name: Create the base schema
+        working-directory: lib/db
+        run: pnpm exec drizzle-kit push --dialect=postgresql --schema=./dist/schema/index.js --url="$DATABASE_URL" --force
+
+      - name: Clear the objects the migration owns
+        # The drizzle schema declares the new tables as well, so the push above
+        # creates empty shells for them. Dropping them here gives the migration
+        # the clean state it will meet in a real database.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "
+            DROP TABLE IF EXISTS financial_events, visit_events, visit_waivers, visits,
+                                 visit_status_transitions, support_sessions, schema_migrations CASCADE;
+          "
+
+      - name: Apply the migration, one transaction
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f lib/db/migrations/20261205_visits_schema.sql
+
+      - name: Apply it a second time, which must change nothing
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f lib/db/migrations/20261205_visits_schema.sql
+
+      - name: Show the migration marker
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'select id from schema_migrations'
+
+      - name: Run the schema tests
+        run: pnpm run test:schema
