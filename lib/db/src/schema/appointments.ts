@@ -16,6 +16,9 @@ export const appointmentsTable = pgTable("appointments", {
   // The clinic_visit_prices row the fee was resolved from at check-in; NULL
   // when no price was configured (fee stays NULL too, never a fake zero).
   priceId: text("price_id"),
+  // The zone this booking's date was written in. The check-in check compares
+  // the appointment date against today in this zone, not the clinic's current one.
+  timeZoneAtBook: text("time_zone_at_book").notNull().default("Africa/Cairo"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });

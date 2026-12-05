@@ -13,6 +13,9 @@ export const clinicsTable = pgTable("clinics", {
   subscriptionStatus: text("subscription_status").notNull().default("trial"),
   trialEndDate: timestamp("trial_end_date", { withTimezone: true }),
   subscriptionPlan: text("subscription_plan"),
+  // The zone a new visit takes as its own at open. A visit keeps the zone it
+  // was opened in, so changing this never moves an existing visit's day.
+  timeZone: text("time_zone").notNull().default("Africa/Cairo"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });
