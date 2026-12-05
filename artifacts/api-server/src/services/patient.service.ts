@@ -1,4 +1,4 @@
-import { eq, and, or, ilike, count, sql, SQL, inArray, desc } from "drizzle-orm";
+import { eq, and, or, ilike, count, sql, SQL, inArray, desc, isNull } from "drizzle-orm";
 import {
   db,
   patientsTable,
@@ -7,6 +7,7 @@ import {
   clinicsTable,
   usersTable,
   Patient,
+  CashTransaction,
 } from "@workspace/db";
 import { randomUUID } from "crypto";
 import { canAccessFinance, canCollectPayment } from "../lib/access-policy.js";
@@ -355,6 +356,10 @@ export class PatientService {
       const now = new Date();
       const shiftDate = formatEgyptDate(now);
       const appointmentId = appointment?.id ?? randomUUID();
+      // One visit id per arrival. The cash ledger row carries it, and the unique
+      // index on cash_transactions (clinic_id, visit_id) makes a second ledger
+      // row for the same visit impossible (audit finding A1).
+      const visitId = randomUUID();
       const paymentMethod = cashCollected
         ? "cash"
         : prepaid
@@ -366,6 +371,7 @@ export class PatientService {
           status: "waiting",
           checkedInAt: now,
           activeAppointmentId: appointmentId,
+          activeVisitId: visitId,
           visitType,
           assignedDoctorId: doctorId,
           paymentStatus: finalPaymentStatus,
@@ -416,6 +422,7 @@ export class PatientService {
             id: randomUUID(),
             clinicId,
             patientId: patient.id,
+            visitId,
             doctorId,
             collectedBy: actor.id,
             visitType,
@@ -519,6 +526,7 @@ export class PatientService {
         status: patientsTable.status,
         paymentStatus: patientsTable.paymentStatus,
         paymentAmount: patientsTable.paymentAmount,
+        activeVisitId: patientsTable.activeVisitId,
         assignedDoctorId: patientsTable.assignedDoctorId,
         visitType: patientsTable.visitType,
       })
@@ -666,6 +674,55 @@ export class PatientService {
 
     if (Object.keys(dbUpdates).length > 0) {
       await db.transaction(async (tx) => {
+        // A1 (double payment): lock the visit row before writing anything, then
+        // re-check "already paid" against the locked row. The check further up
+        // reads without a lock, so five parallel requests could all pass it and
+        // each record the same money (the audit saw five ledger rows and a day
+        // total of 1500 EGP for one 300 EGP visit). This second check cannot be
+        // raced: the row lock serialises the requests, so every request after
+        // the first sees status = paid and is rejected.
+        const [locked] = await tx
+          .select({
+            status: patientsTable.status,
+            paymentStatus: patientsTable.paymentStatus,
+            activeVisitId: patientsTable.activeVisitId,
+          })
+          .from(patientsTable)
+          .where(
+            and(
+              eq(patientsTable.id, patientId),
+              eq(patientsTable.clinicId, clinicId),
+            ),
+          )
+          .limit(1)
+          .for("update");
+        if (!locked) throw new Error("Patient not found");
+        if (
+          updates.status === "paid" &&
+          locked.status === "paid" &&
+          locked.paymentStatus === "paid"
+        ) {
+          throw new Error("Patient is already marked paid");
+        }
+        // Older visits have no visit id yet: give this one an id inside the same
+        // transaction so the ledger row below can be protected by the unique
+        // index on (clinic_id, visit_id) as well as by the lock.
+        let visitId = locked.activeVisitId;
+        // A visit that predates the visit id (a legacy arrival) has its ledger
+        // row written with visit_id NULL, so it needs the linking step below.
+        const legacyVisit = !visitId;
+        if (updates.status === "paid" && !visitId) {
+          visitId = randomUUID();
+          await tx
+            .update(patientsTable)
+            .set({ activeVisitId: visitId })
+            .where(
+              and(
+                eq(patientsTable.id, patientId),
+                eq(patientsTable.clinicId, clinicId),
+              ),
+            );
+        }
         await tx
           .update(patientsTable)
           .set(dbUpdates)
@@ -679,29 +736,79 @@ export class PatientService {
         // the day's cash transaction paid too, so daily totals count it.
         if (updates.status === "paid") {
           const shiftDate = dbUpdates.paymentShiftDate ?? formatEgyptDate();
-          const [txn] = await tx
-            .select()
-            .from(cashTransactionsTable)
-            .where(
-              and(
-                eq(cashTransactionsTable.clinicId, clinicId),
-                eq(cashTransactionsTable.patientId, patientId),
-                eq(cashTransactionsTable.shiftDate, shiftDate),
-                inArray(cashTransactionsTable.status, ["unpaid", "free"]),
-              ),
-            )
-            .orderBy(desc(cashTransactionsTable.createdAt))
-            .limit(1)
-            .for("update");
+          // A1 correction (visit binding): the ledger row is chosen by the visit
+          // being paid, never by "newest open row for this patient today". One
+          // patient can hold two visits on the same day, each with its own row,
+          // and collecting for one visit must never mark the other visit's row
+          // paid. The patient id is the same on both rows, so it cannot decide.
+          const [boundRow] = visitId
+            ? await tx
+                .select()
+                .from(cashTransactionsTable)
+                .where(
+                  and(
+                    eq(cashTransactionsTable.clinicId, clinicId),
+                    eq(cashTransactionsTable.visitId, visitId),
+                  ),
+                )
+                .limit(1)
+                .for("update")
+            : [];
+          // A1 correction (legacy visits): a row written before the visit id
+          // existed carries visit_id NULL and sits outside the unique index.
+          // Link it to this visit inside the same transaction when exactly one
+          // row can be identified. Two or more candidates would be a guess, so
+          // the collection stops with a clear message instead of picking one or
+          // writing a second payment.
+          let legacyRow: CashTransaction | undefined;
+          if (!boundRow && legacyVisit) {
+            const candidates = await tx
+              .select()
+              .from(cashTransactionsTable)
+              .where(
+                and(
+                  eq(cashTransactionsTable.clinicId, clinicId),
+                  eq(cashTransactionsTable.patientId, patientId),
+                  eq(cashTransactionsTable.shiftDate, shiftDate),
+                  isNull(cashTransactionsTable.visitId),
+                ),
+              )
+              .orderBy(desc(cashTransactionsTable.createdAt))
+              .limit(2)
+              .for("update");
+            if (candidates.length > 1) {
+              throw new Error(
+                "This patient has more than one legacy cash row without a visit for this shift, so the payment cannot be tied to a single visit. Reconcile those rows before collecting.",
+              );
+            }
+            if (candidates.length === 1) {
+              if (candidates[0].status === "paid") {
+                throw new Error(
+                  "The legacy cash row for this visit is already recorded as paid. Reconcile it before collecting again.",
+                );
+              }
+              legacyRow = candidates[0];
+            }
+          }
+          const txn = boundRow ?? legacyRow;
           if (txn) {
             await tx
               .update(cashTransactionsTable)
               .set({
-                status: "paid",
-                paymentMethod: updates.paymentMethod ?? txn.paymentMethod ?? "cash",
-                ...(fillingZeroAmount && Number(txn.amount ?? 0) === 0
-                  ? { amount: Number(updates.paymentAmount).toFixed(2) }
-                  : {}),
+                // A row already marked paid keeps its amount and method: a visit
+                // collected at check-in is never recorded a second time.
+                ...(txn.status === "paid"
+                  ? {}
+                  : {
+                      status: "paid",
+                      paymentMethod: updates.paymentMethod ?? txn.paymentMethod ?? "cash",
+                      ...(fillingZeroAmount && Number(txn.amount ?? 0) === 0
+                        ? { amount: Number(updates.paymentAmount).toFixed(2) }
+                        : {}),
+                    }),
+                // The legacy row joins its visit here, so the unique index on
+                // (clinic_id, visit_id) covers it from this point on.
+                ...(visitId && !txn.visitId ? { visitId } : {}),
               })
               .where(eq(cashTransactionsTable.id, txn.id));
           } else {
@@ -717,6 +824,7 @@ export class PatientService {
                 id: randomUUID(),
                 clinicId,
                 patientId,
+                visitId: visitId ?? null,
                 doctorId: currentPatient.assignedDoctorId ?? null,
                 collectedBy: actor?.id ?? null,
                 visitType: currentPatient.visitType ?? "New Consultation",
