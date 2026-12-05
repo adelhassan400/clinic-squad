@@ -344,6 +344,9 @@ const translations: Record<string, Record<Lang, string>> = {
   "checkout.empty": { en: "No patients awaiting payment", ar: "لا يوجد مرضى بانتظار الدفع" },
   "checkout.paid": { en: "Paid", ar: "تم الدفع" },
   "checkout.markPaid": { en: "Mark Paid", ar: "تسجيل الدفع" },
+  "checkout.free": { en: "Free (waived)", ar: "مجانًا (معفى)" },
+  "checkout.unpaid": { en: "Unpaid", ar: "غير مدفوع" },
+  "checkout.priceNotSet": { en: "Price not set", ar: "السعر غير محدد" },
   "checkout.sendToQueue": { en: "Send to Waiting List", ar: "إرسال إلى قائمة الانتظار" },
   "checkout.queueReady": { en: "Paid and ready for queue", ar: "تم الدفع وجاهز لقائمة الانتظار" },
   "checkout.patient": { en: "Patient", ar: "المريض" },
@@ -1292,4 +1295,4 @@ export function useLang() {
   const context = useContext(LangContext);
   if (!context) throw new Error("useLang must be used within LangProvider");
   return context;
-                               }
+    }
