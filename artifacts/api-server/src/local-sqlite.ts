@@ -54,7 +54,12 @@ database.exec(`
     name TEXT NOT NULL,
     phone TEXT NOT NULL,
     age INTEGER NOT NULL,
-    status TEXT NOT NULL DEFAULT 'active',
+    status TEXT NOT NULL DEFAULT 'registered',
+    payment_status TEXT NOT NULL DEFAULT 'unpaid',
+    payment_amount TEXT,
+    payment_method TEXT,
+    payment_reference TEXT,
+    payment_received_at TEXT,
     diagnosis TEXT,
     clinical_notes TEXT,
     created_at TEXT NOT NULL,
@@ -99,6 +104,22 @@ database.exec(`
     created_at TEXT NOT NULL
   );
 `);
+
+// Local e2e databases created before the A1 payment fields existed keep their
+// old shape; add the columns the payment state needs instead of failing.
+for (const column of [
+  "payment_status TEXT NOT NULL DEFAULT 'unpaid'",
+  "payment_amount TEXT",
+  "payment_method TEXT",
+  "payment_reference TEXT",
+  "payment_received_at TEXT",
+]) {
+  const name = column.split(" ")[0];
+  const existing = database.prepare("PRAGMA table_info(patients)").all() as { name: string }[];
+  if (!existing.some((row) => row.name === name)) {
+    database.exec(`ALTER TABLE patients ADD COLUMN ${column}`);
+  }
+}
 
 function hashPassword(password: string): string {
   return createHash("sha256").update(password + "clinicsquad_salt").digest("hex");
@@ -251,6 +272,11 @@ function patientResponse(row: Record<string, unknown>) {
     clinicId: row.clinic_id,
     patientCode: row.code,
     clinicalNotes: row.clinical_notes ?? null,
+    paymentStatus: row.payment_status ?? "unpaid",
+    paymentAmount: row.payment_amount ?? null,
+    paymentMethod: row.payment_method ?? null,
+    paymentReference: row.payment_reference ?? null,
+    paymentReceivedAt: row.payment_received_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -278,7 +304,7 @@ app.post("/api/clinics/:clinicId/patients", (req, res) => {
   const id = randomUUID();
   const now = nowIso();
   const count = Number((database.prepare("SELECT count(*) AS count FROM patients WHERE clinic_id = ?").get(req.params.clinicId) as { count: number }).count) + 1;
-  database.prepare("INSERT INTO patients (id, clinic_id, code, name, phone, age, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)").run(id, req.params.clinicId, `PT-${String(count).padStart(4, "0")}`, body.name.trim(), body.phone.trim(), body.age, now, now);
+  database.prepare("INSERT INTO patients (id, clinic_id, code, name, phone, age, status, payment_status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'registered', ?, ?, ?)").run(id, req.params.clinicId, `PT-${String(count).padStart(4, "0")}`, body.name.trim(), body.phone.trim(), body.age, body.paymentStatus ?? "unpaid", now, now);
   const row = database.prepare("SELECT * FROM patients WHERE id = ?").get(id) as Record<string, unknown>;
   return res.status(201).json(patientResponse(row));
 });
@@ -296,7 +322,42 @@ app.patch("/api/clinics/:clinicId/patients/:patientId", (req, res) => {
   const body = req.body ?? {};
   const existing = database.prepare("SELECT * FROM patients WHERE id = ? AND clinic_id = ?").get(req.params.patientId, req.params.clinicId) as Record<string, unknown> | undefined;
   if (!existing) return res.status(404).json({ error: "Patient not found" });
-  database.prepare("UPDATE patients SET name = ?, phone = ?, age = ?, diagnosis = ?, clinical_notes = ?, status = ?, updated_at = ? WHERE id = ? AND clinic_id = ?").run(body.name ?? existing.name, body.phone ?? existing.phone, body.age ?? existing.age, body.diagnosis ?? existing.diagnosis ?? null, body.clinicalNotes ?? existing.clinical_notes ?? null, body.status ?? existing.status, nowIso(), req.params.patientId, req.params.clinicId);
+  // Marking a visit paid is a payment write, not a visit-status write: the real
+  // service keeps the two apart the same way, so the demo backend has to as
+  // well or the checkout screen cannot be tested against it.
+  const markingPaid = body.status === "paid";
+  if (markingPaid) {
+    if (!["cash", "vodafone_cash", "instapay", "card", "other"].includes(String(body.paymentMethod))) {
+      return res.status(400).json({ error: "A payment method is required before marking a patient paid" });
+    }
+    if (existing.payment_status === "paid") {
+      return res.status(409).json({ error: "Patient is already marked paid" });
+    }
+  }
+  const text = (value: unknown): string | null => (value == null ? null : String(value));
+  const currentStatus = String(existing.status);
+  const currentPaymentStatus = text(existing.payment_status) ?? "unpaid";
+  const currentAmount = text(existing.payment_amount);
+  const requestedAmount =
+    body.paymentAmount !== undefined && Number.isFinite(Number(body.paymentAmount))
+      ? Number(body.paymentAmount).toFixed(2)
+      : currentAmount;
+  database.prepare("UPDATE patients SET name = ?, phone = ?, age = ?, diagnosis = ?, clinical_notes = ?, status = ?, payment_status = ?, payment_amount = ?, payment_method = ?, payment_reference = ?, payment_received_at = ?, updated_at = ? WHERE id = ? AND clinic_id = ?").run(
+    String(body.name ?? existing.name),
+    String(body.phone ?? existing.phone),
+    Number(body.age ?? existing.age),
+    text(body.diagnosis ?? existing.diagnosis),
+    text(body.clinicalNotes ?? existing.clinical_notes),
+    markingPaid ? "paid" : String(body.status ?? currentStatus),
+    markingPaid ? "paid" : String(body.paymentStatus ?? currentPaymentStatus),
+    requestedAmount,
+    markingPaid ? String(body.paymentMethod) : text(body.paymentMethod ?? existing.payment_method),
+    markingPaid ? text(body.paymentReference) : text(body.paymentReference ?? existing.payment_reference),
+    markingPaid ? nowIso() : text(existing.payment_received_at),
+    nowIso(),
+    req.params.patientId,
+    req.params.clinicId,
+  );
   return res.json(patientResponse(database.prepare("SELECT * FROM patients WHERE id = ?").get(req.params.patientId) as Record<string, unknown>));
 });
 
@@ -326,7 +387,15 @@ app.post("/api/clinics/:clinicId/patients/register-and-queue", (req, res) => {
     const now = nowIso();
     database.prepare("INSERT INTO appointments (id, clinic_id, patient_id, patient_name, date, time, status, type, fee, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?)").run(appointmentId, req.params.clinicId, patientId, patient.name, today(), new Date().toISOString().slice(11, 16), visitType, String(amount), now, now);
     database.prepare("INSERT INTO cash_transactions (id, clinic_id, patient_id, doctor_id, visit_type, amount, status, payment_method, shift_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(randomUUID(), req.params.clinicId, patientId, body.doctorId ?? null, visitType, body.paymentStatus === "free" ? "0" : String(amount), body.paymentStatus === "free" ? "free" : "paid", body.paymentStatus === "free" ? null : "cash", today(), now);
-    database.prepare("UPDATE patients SET status = 'waiting', updated_at = ? WHERE id = ?").run(now, patientId);
+    const queuePaymentStatus = body.paymentStatus === "free" ? "free" : "paid";
+    database.prepare("UPDATE patients SET status = 'waiting', payment_status = ?, payment_amount = ?, payment_method = ?, payment_received_at = ?, updated_at = ? WHERE id = ?").run(
+      queuePaymentStatus,
+      body.paymentStatus === "free" ? "0" : String(amount),
+      body.paymentStatus === "free" ? null : "cash",
+      now,
+      now,
+      patientId,
+    );
     database.exec("COMMIT");
     return res.status(201).json({ id: patientId, patientId, appointmentId, status: "waiting", paymentStatus: body.paymentStatus === "free" ? "free" : "paid", amount });
   } catch (error) {
