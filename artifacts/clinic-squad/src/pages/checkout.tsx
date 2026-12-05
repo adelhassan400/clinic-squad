@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Receipt, Wallet, CheckCircle2, Loader2, Printer } from "lucide-react";
+import { Receipt, Wallet, CheckCircle2, Loader2, Printer, BadgeCheck } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useCurrency } from "@/lib/currency";
 import { useVisitTypePrices } from "@/lib/visit-prices";
@@ -229,6 +229,7 @@ export default function CheckoutPage() {
                   <div
                     key={p.id}
                     data-testid={`checkout-row-${p.id}`}
+                    data-payment-state={p.paymentStatus ?? "unpaid"}
                     className="grid grid-cols-[110px_minmax(180px,1fr)_minmax(150px,1fr)_140px_130px_210px] gap-4 items-center px-6 py-4 border-b border-border last:border-0 hover:bg-muted/30 transition-colors"
                   >
                     <span className="text-sm font-mono font-semibold px-2.5 py-1 rounded bg-primary/10 text-primary border border-primary/20 text-center">
@@ -251,6 +252,19 @@ export default function CheckoutPage() {
                       )}
                     </span>
                     <div className="flex items-center gap-1">
+                      {p.paymentStatus === "free" ? (
+                        // A waived visit is settled: there is no money to collect
+                        // and no "Mark Paid" action to offer. It still goes to the
+                        // queue through the approved waiver path.
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-xs font-medium text-sky-700 dark:text-sky-300"
+                          data-testid={`payment-state-${p.id}`}
+                          data-payment-state="free"
+                        >
+                          <BadgeCheck className="w-3.5 h-3.5" />
+                          {t("checkout.free")}
+                        </span>
+                      ) : (
                       <Button
                         size="sm"
                         onClick={() => openPaymentDialog(p)}
@@ -264,11 +278,15 @@ export default function CheckoutPage() {
                         )}
                         {p.paymentStatus === "paid" ? t("checkout.paid") : t("checkout.markPaid")}
                       </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"
                         onClick={() => handleSendToQueue(p.id, p.name)}
-                        disabled={patchPatient.isPending || p.paymentStatus !== "paid"}
+                        disabled={
+                          patchPatient.isPending ||
+                          (p.paymentStatus !== "paid" && p.paymentStatus !== "free")
+                        }
                         data-testid={`send-to-queue-${p.id}`}
                       >
                         {patchPatient.isPending && patchPatient.variables?.patientId === p.id && (
