@@ -43,6 +43,16 @@ if (!DATABASE_URL) {
   throw new Error("DATABASE_URL must point at a throwaway PostgreSQL database to run these tests");
 }
 
+// These tests create, fill and drop schema objects, so they refuse to run
+// anywhere but a local scratch database. A CI or production URL pasted into
+// DATABASE_URL stops here instead of touching a real database.
+const target = new URL(DATABASE_URL);
+if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(target.hostname)) {
+  throw new Error(
+    `refusing to run schema tests against "${target.hostname}": DATABASE_URL must point at a local throwaway database`,
+  );
+}
+
 function psql(args) {
   try {
     return execFileSync(
@@ -102,8 +112,30 @@ const OBJECTS = `
   DROP FUNCTION IF EXISTS visits_condition_trigger() CASCADE;
 `;
 
+/**
+ * The migration also touches the base tables: it adds two columns, three
+ * composite foreign keys and three unique indexes there. Drop those as well,
+ * and clear the rows the tests write, so every run starts from the same place
+ * and a second run on the same scratch database behaves like the first.
+ */
+const BASE_OBJECTS = `
+  DELETE FROM cash_transactions;
+  DELETE FROM appointments;
+  DELETE FROM patients;
+  ALTER TABLE cash_transactions DROP CONSTRAINT IF EXISTS cash_patient_same_clinic;
+  ALTER TABLE cash_transactions DROP CONSTRAINT IF EXISTS cash_visit_same_clinic_patient;
+  ALTER TABLE patients DROP CONSTRAINT IF EXISTS patients_active_visit_same_patient;
+  DROP INDEX IF EXISTS users_clinic_id_id;
+  DROP INDEX IF EXISTS patients_clinic_id_id;
+  DROP INDEX IF EXISTS appointments_clinic_patient_id;
+  ALTER TABLE clinics DROP COLUMN IF EXISTS time_zone CASCADE;
+  ALTER TABLE appointments DROP COLUMN IF EXISTS time_zone_at_book CASCADE;
+`;
+
 function resetObjects() {
   q(OBJECTS);
+  q(BASE_OBJECTS);
+  seedFixtures();
 }
 
 /** Two clinics, five users, three patients, three appointments. Idempotent. */
@@ -184,7 +216,6 @@ function insertVisit({
 
 before(() => {
   resetObjects();
-  seedFixtures();
 });
 
 /** A paid ledger row bound to a visit, which is what the queue gate requires. */
