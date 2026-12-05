@@ -142,3 +142,109 @@ test.describe("Checkout payment state", () => {
     await expect(bulkCheckIn).toBeEnabled();
   });
 });
+
+// The four payment states the API can return, seeded directly on the patient
+// record: a waived or unpriced visit normally leaves the desk already queued,
+// so no screen can create one while it still sits at "registered".
+async function createPatientInPaymentState(
+  api: any,
+  token: string,
+  clinicId: string,
+  name: string,
+  paymentStatus: "unpaid" | "paid" | "free" | "price_not_configured",
+) {
+  const response = await api.post(`/api/clinics/${clinicId}/patients`, {
+    headers: authHeaders(token),
+    data: { name, phone: uniquePhone(), age: 33, paymentStatus },
+  });
+  expect(response.status()).toBe(201);
+  const body = await response.json();
+  expect(body.paymentStatus).toBe(paymentStatus);
+  return body;
+}
+
+test.describe("Every payment state on both screens", () => {
+  test("checkout offers the right action for each of the four states", async ({ api, clinicAdmin, page }) => {
+    const stamp = Date.now();
+    const unpaid = await createPatientInPaymentState(api, clinicAdmin.token, clinicAdmin.clinicId, `Synthetic State Unpaid ${stamp}`, "unpaid");
+    const paid = await createPatientInPaymentState(api, clinicAdmin.token, clinicAdmin.clinicId, `Synthetic State Paid ${stamp}`, "paid");
+    const free = await createPatientInPaymentState(api, clinicAdmin.token, clinicAdmin.clinicId, `Synthetic State Free ${stamp}`, "free");
+    const unpriced = await createPatientInPaymentState(api, clinicAdmin.token, clinicAdmin.clinicId, `Synthetic State Unpriced ${stamp}`, "price_not_configured");
+
+    await openAsAdmin(page);
+    await page.goto("/checkout");
+
+    for (const [patient, state] of [
+      [unpaid, "unpaid"],
+      [paid, "paid"],
+      [free, "free"],
+      [unpriced, "price_not_configured"],
+    ] as const) {
+      const row = page.getByTestId(`checkout-row-${patient.id}`);
+      await expect(row).toBeVisible();
+      await expect(row).toHaveAttribute("data-payment-state", state);
+    }
+
+    // Unpaid: collect the money, no queue entry yet.
+    await expect(page.getByTestId(`mark-paid-${unpaid.id}`)).toBeEnabled();
+    await expect(page.getByTestId(`send-to-queue-${unpaid.id}`)).toBeDisabled();
+
+    // Paid: nothing left to collect, queue unlocked.
+    await expect(page.getByTestId(`mark-paid-${paid.id}`)).toBeDisabled();
+    await expect(page.getByTestId(`send-to-queue-${paid.id}`)).toBeEnabled();
+
+    // Free: waived, so there is no payment action at all and no money to
+    // collect, but the visit still goes to the queue.
+    await expect(page.getByTestId(`mark-paid-${free.id}`)).toHaveCount(0);
+    const freeBadge = page.getByTestId(`payment-state-${free.id}`);
+    await expect(freeBadge).toBeVisible();
+    await expect(freeBadge).toHaveAttribute("data-payment-state", "free");
+    await expect(page.getByTestId(`send-to-queue-${free.id}`)).toBeEnabled();
+
+    // Price not configured: an amount must be collected first, so the queue
+    // stays locked until then.
+    await expect(page.getByTestId(`mark-paid-${unpriced.id}`)).toBeEnabled();
+    await expect(page.getByTestId(`send-to-queue-${unpriced.id}`)).toBeDisabled();
+  });
+
+  test("the patients list names each payment state and only paid unlocks bulk check-in", async ({ api, clinicAdmin, page }) => {
+    const stamp = Date.now();
+    const unpaid = await createPatientInPaymentState(api, clinicAdmin.token, clinicAdmin.clinicId, `Synthetic List Unpaid ${stamp}`, "unpaid");
+    const paid = await createPatientInPaymentState(api, clinicAdmin.token, clinicAdmin.clinicId, `Synthetic List Paid ${stamp}`, "paid");
+    const free = await createPatientInPaymentState(api, clinicAdmin.token, clinicAdmin.clinicId, `Synthetic List Free ${stamp}`, "free");
+    const unpriced = await createPatientInPaymentState(api, clinicAdmin.token, clinicAdmin.clinicId, `Synthetic List Unpriced ${stamp}`, "price_not_configured");
+
+    await openAsAdmin(page);
+    await page.goto("/patients");
+    await page.getByTestId("input-search").fill("Synthetic List");
+
+    for (const [patient, state] of [
+      [unpaid, "unpaid"],
+      [paid, "paid"],
+      [free, "free"],
+      [unpriced, "price_not_configured"],
+    ] as const) {
+      await expect(page.getByTestId(`patient-row-${patient.id}`)).toBeVisible();
+      const badge = page.getByTestId(`payment-state-${patient.id}`);
+      await expect(badge).toBeVisible();
+      await expect(badge).toHaveAttribute("data-payment-state", state);
+      await expect(badge).not.toHaveText("");
+    }
+
+    const bulkCheckIn = page.getByTestId("button-bulk-checkin");
+
+    await page.getByTestId(`select-patient-${unpaid.id}`).click();
+    await expect(bulkCheckIn).toBeDisabled();
+
+    await page.getByTestId(`select-patient-${unpriced.id}`).click();
+    await expect(bulkCheckIn).toBeDisabled();
+
+    // A waived visit is not collected money: the bulk path queues paid visits
+    // only, so selecting it must not pretend it can be sent.
+    await page.getByTestId(`select-patient-${free.id}`).click();
+    await expect(bulkCheckIn).toBeDisabled();
+
+    await page.getByTestId(`select-patient-${paid.id}`).click();
+    await expect(bulkCheckIn).toBeEnabled();
+  });
+});
