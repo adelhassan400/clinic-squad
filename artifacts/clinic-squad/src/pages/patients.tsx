@@ -219,7 +219,7 @@ export default function PatientsPage() {
   const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
   const selectedPaidCount = (data?.data ?? []).filter(
     (patient) =>
-      selectedPatientIds.has(patient.id) && patient.status === "paid",
+      selectedPatientIds.has(patient.id) && patient.paymentStatus === "paid",
   ).length;
 
   const form = useForm<PatientForm>({
@@ -549,6 +549,7 @@ export default function PatientsPage() {
                 <Button
                   size="sm"
                   onClick={() => setBulkCheckInOpen(true)}
+                  data-testid="button-bulk-checkin"
                   disabled={selectedPaidCount === 0}
                   title={
                     selectedPaidCount === 0
@@ -649,6 +650,7 @@ export default function PatientsPage() {
                       >
                         <span>
                           <Checkbox
+                            data-testid={`select-patient-${patient.id}`}
                             checked={selectedPatientIds.has(patient.id)}
                             onCheckedChange={(checked) =>
                               togglePatient(patient.id, checked === true)
