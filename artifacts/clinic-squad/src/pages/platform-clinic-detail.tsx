@@ -33,6 +33,8 @@ interface ClinicDetail {
 
 interface ImpersonationResponse {
   token: string;
+  /** Server-issued id of the support session; ending the session needs it. */
+  sessionId?: string;
   user: AuthUser;
   clinic: AuthClinic;
 }
@@ -77,7 +79,7 @@ export default function PlatformClinicDetailPage() {
     mutationFn: () => customFetch<ImpersonationResponse>(`/api/admin/clinics/${clinicId}/impersonate`, { method: "POST" }),
     onSuccess: (result) => {
       if (!user || !token) return;
-      localStorage.setItem("clinicsquad_impersonator_return", JSON.stringify({ user, clinic: currentClinic, token }));
+      localStorage.setItem("clinicsquad_impersonator_return", JSON.stringify({ user, clinic: currentClinic, token, sessionId: result.sessionId }));
       login(result.user, result.clinic, result.token);
       window.location.assign("/dashboard");
     },

@@ -186,10 +186,15 @@ test("start and end are both written to the audit log", async () => {
   assert.ok(startRow.includes(clinic.email), `start row names the owner: ${startRow}`);
   assert.ok(startRow.includes("phone support"), `start row keeps the reason: ${startRow}`);
   assert.ok(startRow.includes("read-only"), "start row says the session is read-only");
+  assert.ok(
+    startRow.includes(`session=${started.json.sessionId}`),
+    `start row names the session, so an end can revoke it: ${startRow}`,
+  );
 
   const ended = await api(`/admin/clinics/${clinic.clinicId}/impersonate/end`, {
     method: "POST",
     token: superadmin.token,
+    body: { sessionId: started.json.sessionId },
   });
   assert.equal(ended.status, 200, JSON.stringify(ended.json));
   const endRow = sql(

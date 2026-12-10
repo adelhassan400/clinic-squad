@@ -44,20 +44,42 @@ export interface ImpersonationClaim {
   readOnly: boolean;
   /** Why write access was escalated; present only on an escalated session. */
   reason?: string;
+  /** Server-issued id of this support session; every request must carry it. */
+  sessionId: string;
+  /** When the support session itself expires, independent of the token. */
+  sessionExpiresAt: number;
+  /** The clinic the session was opened for; a session never moves clinics. */
+  clinicId: string;
 }
+
+/** Why a token carrying support-session claims cannot be trusted. */
+export type SupportSessionTokenError = "legacy" | "expired";
 
 export interface TokenClaims {
   userId: string;
   impersonation: ImpersonationClaim | null;
+  /**
+   * Set when the token carries support-session claims that fail validation.
+   * The request is refused; a token is never trusted on its `by`/`ro` fields
+   * alone.
+   */
+  supportSessionError?: SupportSessionTokenError;
 }
 
 export function generateToken(userId: string, impersonation?: ImpersonationClaim): string {
   const now = Date.now();
-  const payload: Record<string, unknown> = { sub: userId, iat: now, exp: now + TOKEN_TTL_MS };
+  // A support session never outlives its own expiry, whatever the token TTL is.
+  const expiresAt = impersonation
+    ? Math.min(now + TOKEN_TTL_MS, impersonation.sessionExpiresAt)
+    : now + TOKEN_TTL_MS;
+  const payload: Record<string, unknown> = { sub: userId, iat: now, exp: expiresAt };
   if (impersonation) {
     payload.imp = {
       by: impersonation.by,
       ro: impersonation.readOnly === true,
+      sid: impersonation.sessionId,
+      sexp: impersonation.sessionExpiresAt,
+      cid: impersonation.clinicId,
       ...(impersonation.reason ? { r: impersonation.reason } : {}),
     };
   }
@@ -83,21 +105,43 @@ export function verifyTokenClaims(token: string): TokenClaims | null {
     const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as {
       sub?: unknown;
       exp?: unknown;
-      imp?: { by?: unknown; ro?: unknown; r?: unknown };
+      imp?: { by?: unknown; ro?: unknown; r?: unknown; sid?: unknown; sexp?: unknown; cid?: unknown };
     };
     if (typeof payload.sub !== "string" || payload.sub.length === 0) return null;
     if (typeof payload.exp !== "number" || payload.exp <= Date.now()) return null;
-    const impersonation =
-      payload.imp && typeof payload.imp.by === "string" && payload.imp.by.length > 0
-        ? {
-            by: payload.imp.by,
-            readOnly: payload.imp.ro === true,
-            ...(typeof payload.imp.r === "string" && payload.imp.r
-              ? { reason: payload.imp.r }
-              : {}),
-          }
-        : null;
-    return { userId: payload.sub, impersonation };
+    const userId = payload.sub;
+    const imp = payload.imp;
+    if (imp === undefined || imp === null) return { userId, impersonation: null };
+    // A support session must carry its server-issued id, its own expiry and the
+    // clinic it was opened for. Tokens minted before those existed are refused
+    // rather than trusted, so an old token cannot skip session validation.
+    if (
+      typeof imp !== "object" ||
+      typeof imp.by !== "string" ||
+      imp.by.length === 0 ||
+      typeof imp.sid !== "string" ||
+      imp.sid.length === 0 ||
+      typeof imp.cid !== "string" ||
+      imp.cid.length === 0 ||
+      typeof imp.sexp !== "number" ||
+      !Number.isFinite(imp.sexp)
+    ) {
+      return { userId, impersonation: null, supportSessionError: "legacy" };
+    }
+    if (imp.sexp <= Date.now()) {
+      return { userId, impersonation: null, supportSessionError: "expired" };
+    }
+    return {
+      userId,
+      impersonation: {
+        by: imp.by,
+        readOnly: imp.ro === true,
+        sessionId: imp.sid,
+        sessionExpiresAt: imp.sexp,
+        clinicId: imp.cid,
+        ...(typeof imp.r === "string" && imp.r ? { reason: imp.r } : {}),
+      },
+    };
   } catch {
     return null;
   }
