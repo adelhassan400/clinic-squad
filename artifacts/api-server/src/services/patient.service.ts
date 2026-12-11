@@ -12,6 +12,8 @@ import {
 import { randomUUID } from "crypto";
 import { canAccessFinance, canCollectPayment } from "../lib/access-policy.js";
 import { resolveVisitPrice } from "../lib/visit-prices.js";
+import { VisitService, visitGateEnabled, logArrivalPayment } from "./visit.service.js";
+import { decideQueue } from "../lib/visit-gate.js";
 
 export interface PatientActor {
   id: string;
@@ -318,7 +320,11 @@ export class PatientService {
       }
       // Only a patient currently marked paid represents advance payment. Never
       // carry an old completed visit's payment into a new visit.
+      // With the visit gate on, an older payment never carries into a new
+      // visit (v7.1: old payments are never auto-moved). Only money collected
+      // for this visit, or a waiver recorded on it, satisfies the gate.
       const prepaid =
+        !visitGateEnabled() &&
         !explicitPayment &&
         patient.status === "paid" &&
         patient.paymentStatus === "paid";
@@ -334,8 +340,8 @@ export class PatientService {
       // is created, and checkout stays blocked until management sets a price.
       const priceNotConfigured =
         paymentStatus === "unpaid" && appointmentFee == null && pricedAmount == null;
-      const finalPaymentStatus = priceNotConfigured ? "price_not_configured" : paymentStatus;
-      const amount =
+      let finalPaymentStatus = priceNotConfigured ? "price_not_configured" : paymentStatus;
+      let amount =
         paymentStatus === "free"
           ? "0.00"
           : cashCollected
@@ -359,7 +365,39 @@ export class PatientService {
       // One visit id per arrival. The cash ledger row carries it, and the unique
       // index on cash_transactions (clinic_id, visit_id) makes a second ledger
       // row for the same visit impossible (audit finding A1).
-      const visitId = randomUUID();
+      // Every arrival opens a visit: the schema ties the cash ledger to one
+      // (unique (clinic_id, visit_id)), so the row must exist even while the
+      // gate is closed. The flag decides whether an unmet condition refuses
+      // the arrival, not whether a visit exists.
+      const opened = await VisitService.openOrGetVisitForArrival(tx, {
+        clinicId,
+        patientId: patient.id,
+        appointmentId: appointment?.id ?? null,
+        visitType,
+        assignedDoctorId: doctorId,
+        actor,
+      });
+      const visitId: string = opened.visit.id;
+      const condition = await VisitService.queueConditionFor(tx, visitId);
+      let waiverOnVisit = false;
+      if (visitGateEnabled()) {
+        const gate = decideQueue({
+          visitStatus: condition.visitStatus,
+          paymentStatus: finalPaymentStatus,
+          // A paid row this request writes counts; money from an older visit
+          // does not.
+          paidCashLinkedToVisit: condition.paidCash || cashCollected,
+          activeWaiver: condition.waiver,
+        });
+        if (!gate.ok) throw gate.error;
+        waiverOnVisit = condition.waiver;
+        if (waiverOnVisit) {
+          // A documented waiver is the only free path: the mirror row reads
+          // free, and no zero-value cash row is ever created.
+          finalPaymentStatus = "free";
+          amount = "0.00";
+        }
+      }
       const paymentMethod = cashCollected
         ? "cash"
         : prepaid
@@ -415,7 +453,7 @@ export class PatientService {
             priceId: appointmentPriceId,
           });
       }
-      if (!priceNotConfigured) {
+      if (!priceNotConfigured && !waiverOnVisit) {
         await tx
           .insert(cashTransactionsTable)
           .values({
@@ -431,6 +469,22 @@ export class PatientService {
             paymentMethod,
             shiftDate,
           });
+      }
+      if (visitGateEnabled() && cashCollected && amount != null) {
+        await logArrivalPayment(tx, {
+          clinicId,
+          patientId: patient.id,
+          visitId,
+          shiftDate,
+          amount: String(amount),
+          actor,
+        });
+      }
+      // Queue the visit only when a condition exists. With the flag closed an
+      // unpaid arrival still marks the patient waiting as it always has, and
+      // its visit stays open instead of failing the database invariant.
+      if (condition.waiver || condition.paidCash || cashCollected) {
+        await VisitService.queueVisit(tx, { clinicId, visitId, actor });
       }
       return this.serialize(updated);
     };

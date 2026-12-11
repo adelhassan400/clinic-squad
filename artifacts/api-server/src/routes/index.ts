@@ -14,6 +14,7 @@ import pricesRouter from "./prices.js";
 import invitationsRouter from "./invitations.js";
 import adminToolsRouter from "./admin-tools.js";
 import supportRouter from "./support.js";
+import visitsRouter from "./visits.js";
 
 const router: IRouter = Router();
 
@@ -22,6 +23,7 @@ router.use("/auth", authRouter);
 router.use("/invitations", invitationsRouter);
 router.use("/clinics/:clinicId/team", teamRouter);
 router.use("/clinics/:clinicId/prices", pricesRouter);
+router.use("/clinics/:clinicId/visits", visitsRouter);
 router.use("/clinics", clinicsRouter);
 router.use("/clinics/:clinicId/patients/:patientId/lab-results", labResultsRouter);
 router.use("/clinics/:clinicId/patients", patientsRouter);

@@ -4,6 +4,8 @@ import { CreatePatientBody, PatchPatientBody } from "@workspace/api-zod";
 import { requireClinicAccess, requireRole } from "../middlewares/auth.js";
 import { PatientService } from "../services/patient.service.js";
 import { isMedicalRedactedRole, redactPatientForRole } from "../lib/access-policy.js";
+import { VisitGateError } from "../lib/visit-gate.js";
+import { VisitService, visitGateEnabled } from "../services/visit.service.js";
 
 const router = Router({ mergeParams: true });
 router.use(requireClinicAccess);
@@ -39,6 +41,9 @@ router.get("/", async (req: any, res) => {
     }
     return res.json(result);
   } catch (error: any) {
+    if (error instanceof VisitGateError) {
+      return res.status(error.status).json({ error: error.message, code: error.code });
+    }
     return res.status(500).json({ error: error.message });
   }
 });
@@ -60,6 +65,9 @@ router.get("/queue", async (req: any, res) => {
     }
     return res.json(result);
   } catch (error: any) {
+    if (error instanceof VisitGateError) {
+      return res.status(error.status).json({ error: error.message, code: error.code });
+    }
     return res.status(500).json({ error: error.message });
   }
 });
@@ -79,6 +87,9 @@ router.post("/", async (req: any, res) => {
     const patient = await PatientService.createPatient(clinicId, parsed.data);
     return res.status(201).json(redactPatientForRole(patient, req.authUser?.role));
   } catch (error: any) {
+    if (error instanceof VisitGateError) {
+      return res.status(error.status).json({ error: error.message, code: error.code });
+    }
     return res.status(500).json({ error: error.message });
   }
 });
@@ -137,6 +148,9 @@ router.post("/register-and-queue", async (req: any, res) => {
     );
     return res.status(201).json(redactPatientForRole(patient, req.authUser?.role));
   } catch (error: any) {
+    if (error instanceof VisitGateError) {
+      return res.status(error.status).json({ error: error.message, code: error.code });
+    }
     if (
       error.message ===
         "Only a reception supervisor or administrator can register an unpaid visit" ||
@@ -181,6 +195,9 @@ router.post("/bulk-check-in", async (req: any, res) => {
     );
     return res.json(result);
   } catch (error: any) {
+    if (error instanceof VisitGateError) {
+      return res.status(error.status).json({ error: error.message, code: error.code });
+    }
     return res.status(500).json({ error: error.message });
   }
 });
@@ -191,6 +208,9 @@ router.get("/:patientId", async (req: any, res) => {
     const patient = await PatientService.getPatient(clinicId, patientId);
     return res.json(redactPatientForRole(patient, req.authUser?.role));
   } catch (error: any) {
+    if (error instanceof VisitGateError) {
+      return res.status(error.status).json({ error: error.message, code: error.code });
+    }
     if (error.message === "Patient not found") {
       return res.status(404).json({ error: error.message });
     }
@@ -218,6 +238,9 @@ router.put(
       );
       return res.json(patient);
     } catch (error: any) {
+      if (error instanceof VisitGateError) {
+        return res.status(error.status).json({ error: error.message, code: error.code });
+      }
       if (error.message === "Patient not found") {
         return res.status(404).json({ error: error.message });
       }
@@ -266,6 +289,9 @@ router.patch("/:patientId", async (req: any, res) => {
     );
     return res.json(redactPatientForRole(patient, req.authUser?.role));
   } catch (error: any) {
+    if (error instanceof VisitGateError) {
+      return res.status(error.status).json({ error: error.message, code: error.code });
+    }
     if (error.message === "Patient not found") {
       return res.status(404).json({ error: error.message });
     }
@@ -299,6 +325,27 @@ router.patch("/:patientId", async (req: any, res) => {
   }
 });
 
+router.post("/:patientId/visits", async (req: any, res) => {
+  if (!visitGateEnabled()) {
+    return res.status(404).json({ error: "Visits are not enabled", code: "visits_disabled" });
+  }
+  try {
+    const opened = await VisitService.openVisit({
+      clinicId: req.params.clinicId,
+      patientId: req.params.patientId,
+      visitType: req.body?.visitType,
+      assignedDoctorId: req.body?.doctorId ?? null,
+      actor: { id: req.authUser?.id, role: req.authUser?.role },
+    });
+    return res.status(opened.created ? 201 : 200).json(opened.visit);
+  } catch (error: any) {
+    if (error instanceof VisitGateError) {
+      return res.status(error.status).json({ error: error.message, code: error.code });
+    }
+    return res.status(400).json({ error: error.message });
+  }
+});
+
 router.delete("/:patientId", async (req: any, res) => {
   if (req.authUser?.role === "manager") {
     return res.status(403).json({ error: "Forbidden" });
@@ -308,6 +355,9 @@ router.delete("/:patientId", async (req: any, res) => {
     await PatientService.deletePatient(clinicId, patientId);
     return res.status(204).send();
   } catch (error: any) {
+    if (error instanceof VisitGateError) {
+      return res.status(error.status).json({ error: error.message, code: error.code });
+    }
     return res.status(500).json({ error: error.message });
   }
 });
