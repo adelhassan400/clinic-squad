@@ -2,6 +2,8 @@ import { eq, and, or, ilike, count, sql, SQL, inArray, desc, isNull } from "driz
 import {
   db,
   patientsTable,
+  visitsTable,
+  visitWaiversTable,
   appointmentsTable,
   cashTransactionsTable,
   clinicsTable,
@@ -498,6 +500,64 @@ export class PatientService {
   }
 
   static async listQueue(clinicId: string, doctorId?: string) {
+    // With the visit gate on, the queue is the set of visits that are queued or
+    // in progress, and each is presented as the patient row the screens already
+    // render. The patient row itself is not rewritten: the visit stays the
+    // source of truth for the gate, and the read is shaped for the screens.
+    // With the gate off this method is exactly what it was before.
+    if (visitGateEnabled()) {
+      const visitConditions = [
+        eq(visitsTable.clinicId, clinicId),
+        inArray(visitsTable.status, ["queued", "in_progress"]),
+      ];
+      if (doctorId) visitConditions.push(eq(patientsTable.assignedDoctorId, doctorId));
+      const visitRows = await db
+        .select({
+          patient: patientsTable,
+          visitStatus: visitsTable.status,
+          paidAmount: cashTransactionsTable.amount,
+          waiverId: visitWaiversTable.id,
+        })
+        .from(visitsTable)
+        .innerJoin(
+          patientsTable,
+          and(
+            eq(patientsTable.id, visitsTable.patientId),
+            eq(patientsTable.clinicId, visitsTable.clinicId),
+          ),
+        )
+        .leftJoin(
+          cashTransactionsTable,
+          and(
+            eq(cashTransactionsTable.visitId, visitsTable.id),
+            eq(cashTransactionsTable.status, "paid"),
+          ),
+        )
+        .leftJoin(
+          visitWaiversTable,
+          and(
+            eq(visitWaiversTable.visitId, visitsTable.id),
+            isNull(visitWaiversTable.revokedAt),
+          ),
+        )
+        .where(and(...visitConditions))
+        .orderBy(
+          sql`case when ${visitsTable.status} = 'in_progress' then 0 else 1 end`,
+          sql`${visitsTable.queuedAt} ASC NULLS LAST`,
+          patientsTable.id,
+        );
+      return {
+        data: visitRows.map((row) => ({
+          ...this.serialize(row.patient),
+          status: row.visitStatus === "in_progress" ? "in-progress" : "waiting",
+          // The visit owns the money state now; show it on the row the screens
+          // already read, without writing anything to the patient record.
+          paymentStatus: row.paidAmount != null ? "paid" : row.waiverId ? "free" : row.patient.paymentStatus,
+          paymentAmount: row.paidAmount ?? row.patient.paymentAmount,
+        })),
+      };
+    }
+
     const conditions = [
       eq(patientsTable.clinicId, clinicId),
       inArray(patientsTable.status, ["waiting", "in-progress"]),
