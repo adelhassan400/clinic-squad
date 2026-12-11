@@ -62,5 +62,21 @@ jobs:
       - name: Apply the database schema
         run: pnpm --filter @workspace/db run push-force:dist
 
+      - name: Clear the objects the migration owns
+        # The drizzle schema declares the new tables too, so the push above
+        # creates empty shells for them. Dropping them gives the migration the
+        # clean state it meets in a real database.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "
+            DROP TABLE IF EXISTS financial_events, visit_events, visit_waivers, visits,
+                                 visit_status_transitions, support_sessions, schema_migrations CASCADE;
+          "
+
+      - name: "Apply phase 1 (additive: tables, columns, triggers, rules)"
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f lib/db/migrations/20261205_visits_schema.sql
+
+      - name: "Apply phase 2 (the two integrity constraints)"
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f lib/db/migrations/20261211_visits_schema_constraints.sql
+
       - name: Run the security suite
         run: pnpm run test:security

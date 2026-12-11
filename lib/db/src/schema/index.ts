@@ -13,3 +13,6 @@ export * from "./password-reset-tokens.js";
 export * from "./email-verification-tokens.js";
 export * from "./auth-events.js";
 export * from "./admin-tools.js";
+export * from "./visits.js";
+export * from "./financial-events.js";
+export * from "./support-sessions.js";

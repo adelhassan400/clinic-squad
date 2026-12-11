@@ -6,6 +6,10 @@ import {
   dashboardForRole,
   FINANCE_ROLES,
   redactPatientForRole,
+  canWaivePayment,
+  canVoidPayment,
+  FINANCE_WAIVE,
+  FINANCE_VOID,
 } from "../src/lib/access-policy.ts";
 
 test("pending and pending_approval clinics are pre-activation", () => {
@@ -41,4 +45,27 @@ test("manager sees booking data only; medical fields are removed, others untouch
   assert.deepEqual(redactPatientForRole(p, "secretary"), { ...p, diagnosis: null, clinicalNotes: null, chronicConditions: null });
   assert.deepEqual(redactPatientForRole(p, "doctor"), p);
   assert.equal(p.diagnosis, "d");
+});
+
+// v7.1: waive and void are owner-level by identity, never by role. Adel's
+// Dec 11 approval keeps them with the clinic owner only: no role grants them,
+// and the platform superadmin is not included.
+test("waiving and voiding are granted only to the clinic owner", () => {
+  assert.equal(canWaivePayment(true), true);
+  assert.equal(canVoidPayment(true), true);
+  assert.equal(canWaivePayment(false), false);
+  assert.equal(canVoidPayment(false), false);
+});
+
+test("a support session never holds the waive or void capability", () => {
+  // Even as the owner's identity, and even after the session is escalated.
+  assert.equal(canWaivePayment(true, true), false);
+  assert.equal(canVoidPayment(true, true), false);
+  assert.equal(canWaivePayment(false, true), false);
+  assert.equal(canVoidPayment(false, true), false);
+});
+
+test("the capability names match the design", () => {
+  assert.equal(FINANCE_WAIVE, "finance.waive");
+  assert.equal(FINANCE_VOID, "finance.void");
 });

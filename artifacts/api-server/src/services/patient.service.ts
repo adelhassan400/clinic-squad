@@ -2,6 +2,8 @@ import { eq, and, or, ilike, count, sql, SQL, inArray, desc, isNull } from "driz
 import {
   db,
   patientsTable,
+  visitsTable,
+  visitWaiversTable,
   appointmentsTable,
   cashTransactionsTable,
   clinicsTable,
@@ -12,6 +14,8 @@ import {
 import { randomUUID } from "crypto";
 import { canAccessFinance, canCollectPayment } from "../lib/access-policy.js";
 import { resolveVisitPrice } from "../lib/visit-prices.js";
+import { VisitService, visitGateEnabled, logArrivalPayment } from "./visit.service.js";
+import { decideQueue, VisitGateError } from "../lib/visit-gate.js";
 
 export interface PatientActor {
   id: string;
@@ -229,7 +233,13 @@ export class PatientService {
         if (!appointment) throw new Error("Appointment not found");
         if (appointment.status !== "scheduled")
           throw new Error("Appointment is not scheduled");
-        if (appointment.date !== formatEgyptDate())
+        // The appointment's own zone decides whether it is today, so a clinic
+        // zone change never makes a booked appointment invalid.
+        const appointmentZone = appointment.timeZoneAtBook ?? "Africa/Cairo";
+        const appointmentToday = new Intl.DateTimeFormat("en-CA", {
+          timeZone: appointmentZone,
+        }).format(new Date());
+        if (appointment.date !== appointmentToday)
           throw new Error("Only today's appointments can be checked in");
       }
       const visitType =
@@ -318,7 +328,11 @@ export class PatientService {
       }
       // Only a patient currently marked paid represents advance payment. Never
       // carry an old completed visit's payment into a new visit.
+      // With the visit gate on, an older payment never carries into a new
+      // visit (v7.1: old payments are never auto-moved). Only money collected
+      // for this visit, or a waiver recorded on it, satisfies the gate.
       const prepaid =
+        !visitGateEnabled() &&
         !explicitPayment &&
         patient.status === "paid" &&
         patient.paymentStatus === "paid";
@@ -334,8 +348,8 @@ export class PatientService {
       // is created, and checkout stays blocked until management sets a price.
       const priceNotConfigured =
         paymentStatus === "unpaid" && appointmentFee == null && pricedAmount == null;
-      const finalPaymentStatus = priceNotConfigured ? "price_not_configured" : paymentStatus;
-      const amount =
+      let finalPaymentStatus = priceNotConfigured ? "price_not_configured" : paymentStatus;
+      let amount =
         paymentStatus === "free"
           ? "0.00"
           : cashCollected
@@ -359,7 +373,39 @@ export class PatientService {
       // One visit id per arrival. The cash ledger row carries it, and the unique
       // index on cash_transactions (clinic_id, visit_id) makes a second ledger
       // row for the same visit impossible (audit finding A1).
-      const visitId = randomUUID();
+      // Every arrival opens a visit: the schema ties the cash ledger to one
+      // (unique (clinic_id, visit_id)), so the row must exist even while the
+      // gate is closed. The flag decides whether an unmet condition refuses
+      // the arrival, not whether a visit exists.
+      const opened = await VisitService.openOrGetVisitForArrival(tx, {
+        clinicId,
+        patientId: patient.id,
+        appointmentId: appointment?.id ?? null,
+        visitType,
+        assignedDoctorId: doctorId,
+        actor,
+      });
+      const visitId: string = opened.visit.id;
+      const condition = await VisitService.queueConditionFor(tx, visitId);
+      let waiverOnVisit = false;
+      if (visitGateEnabled()) {
+        const gate = decideQueue({
+          visitStatus: condition.visitStatus,
+          paymentStatus: finalPaymentStatus,
+          // A paid row this request writes counts; money from an older visit
+          // does not.
+          paidCashLinkedToVisit: condition.paidCash || cashCollected,
+          activeWaiver: condition.waiver,
+        });
+        if (!gate.ok) throw gate.error;
+        waiverOnVisit = condition.waiver;
+        if (waiverOnVisit) {
+          // A documented waiver is the only free path: the mirror row reads
+          // free, and no zero-value cash row is ever created.
+          finalPaymentStatus = "free";
+          amount = "0.00";
+        }
+      }
       const paymentMethod = cashCollected
         ? "cash"
         : prepaid
@@ -415,7 +461,7 @@ export class PatientService {
             priceId: appointmentPriceId,
           });
       }
-      if (!priceNotConfigured) {
+      if (!priceNotConfigured && !waiverOnVisit) {
         await tx
           .insert(cashTransactionsTable)
           .values({
@@ -432,12 +478,92 @@ export class PatientService {
             shiftDate,
           });
       }
+      if (visitGateEnabled() && cashCollected && amount != null) {
+        await logArrivalPayment(tx, {
+          clinicId,
+          patientId: patient.id,
+          visitId,
+          shiftDate,
+          amount: String(amount),
+          actor,
+        });
+      }
+      // Queue the visit only when a condition exists. With the flag closed an
+      // unpaid arrival still marks the patient waiting as it always has, and
+      // its visit stays open instead of failing the database invariant.
+      if (condition.waiver || condition.paidCash || cashCollected) {
+        await VisitService.queueVisit(tx, { clinicId, visitId, actor });
+      }
       return this.serialize(updated);
     };
     return transaction ? run(transaction) : db.transaction(run);
   }
 
   static async listQueue(clinicId: string, doctorId?: string) {
+    // With the visit gate on, the queue is the set of visits that are queued or
+    // in progress, and each is presented as the patient row the screens already
+    // render. The patient row itself is not rewritten: the visit stays the
+    // source of truth for the gate, and the read is shaped for the screens.
+    // With the gate off this method is exactly what it was before.
+    if (visitGateEnabled()) {
+      const visitConditions = [
+        eq(visitsTable.clinicId, clinicId),
+        inArray(visitsTable.status, ["queued", "in_progress"]),
+      ];
+      if (doctorId) {
+        // Design v7 section 5 and test 41: a doctor sees the visits assigned to
+        // them and the unassigned ones (so a walk-in can be claimed), and never
+        // another doctor's visit. The visit's own doctor wins over the patient's.
+        const owningDoctor = sql`coalesce(${visitsTable.assignedDoctorId}, ${patientsTable.assignedDoctorId})`;
+        visitConditions.push(sql`(${owningDoctor} IS NULL OR ${owningDoctor} = ${doctorId})`);
+      }
+      const visitRows = await db
+        .select({
+          patient: patientsTable,
+          visitStatus: visitsTable.status,
+          paidAmount: cashTransactionsTable.amount,
+          waiverId: visitWaiversTable.id,
+        })
+        .from(visitsTable)
+        .innerJoin(
+          patientsTable,
+          and(
+            eq(patientsTable.id, visitsTable.patientId),
+            eq(patientsTable.clinicId, visitsTable.clinicId),
+          ),
+        )
+        .leftJoin(
+          cashTransactionsTable,
+          and(
+            eq(cashTransactionsTable.visitId, visitsTable.id),
+            eq(cashTransactionsTable.status, "paid"),
+          ),
+        )
+        .leftJoin(
+          visitWaiversTable,
+          and(
+            eq(visitWaiversTable.visitId, visitsTable.id),
+            isNull(visitWaiversTable.revokedAt),
+          ),
+        )
+        .where(and(...visitConditions))
+        .orderBy(
+          sql`case when ${visitsTable.status} = 'in_progress' then 0 else 1 end`,
+          sql`${visitsTable.queuedAt} ASC NULLS LAST`,
+          patientsTable.id,
+        );
+      return {
+        data: visitRows.map((row) => ({
+          ...this.serialize(row.patient),
+          status: row.visitStatus === "in_progress" ? "in-progress" : "waiting",
+          // The visit owns the money state now; show it on the row the screens
+          // already read, without writing anything to the patient record.
+          paymentStatus: row.paidAmount != null ? "paid" : row.waiverId ? "free" : row.patient.paymentStatus,
+          paymentAmount: row.paidAmount ?? row.patient.paymentAmount,
+        })),
+      };
+    }
+
     const conditions = [
       eq(patientsTable.clinicId, clinicId),
       inArray(patientsTable.status, ["waiting", "in-progress"]),
@@ -461,51 +587,68 @@ export class PatientService {
     visitType: string,
     actor: { id: string; role: string },
   ) {
-    return db.transaction(async (tx: any) => {
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtext(${clinicId}))`,
+    // v7.1: per-visit outcomes. One refused patient must not hide the result of
+    // the others, so each arrival runs in its own transaction and reports its
+    // own outcome instead of failing the whole batch.
+    const selected = await db
+      .select()
+      .from(patientsTable)
+      .where(
+        and(
+          eq(patientsTable.clinicId, clinicId),
+          inArray(patientsTable.id, patientIds),
+        ),
       );
-      const selected = await tx
-        .select()
-        .from(patientsTable)
-        .where(
-          and(
-            eq(patientsTable.clinicId, clinicId),
-            inArray(patientsTable.id, patientIds),
-          ),
-        )
-        .for("update");
-      const missingIds = patientIds.filter(
-        (id) => !selected.some((p: any) => p.id === id),
-      );
-      const skippedInProgressIds = selected
-        .filter((p: any) => ["waiting", "in-progress"].includes(p.status))
-        .map((p: any) => p.id);
-      const skippedUnpaidIds = selected
-        .filter(
-          (p: any) => !["paid", "waiting", "in-progress"].includes(p.status),
-        )
-        .map((p: any) => p.id);
-      const eligible = selected.filter((p: any) => p.status === "paid");
-      for (const p of eligible)
-        await this.registerAndQueuePatient(
-          clinicId,
-          actor,
-          { patientId: p.id, visitType },
-          tx,
-        );
-      return {
-        updatedCount: eligible.length,
-        skippedCount:
-          missingIds.length +
-          skippedInProgressIds.length +
-          skippedUnpaidIds.length,
-        skippedInProgressCount: skippedInProgressIds.length,
-        skippedInProgressIds,
-        skippedUnpaidIds,
-        missingIds,
-      };
-    });
+    const missingIds = patientIds.filter(
+      (id) => !selected.some((p: any) => p.id === id),
+    );
+    const outcomes: Array<{
+      patientId: string;
+      outcome: "queued" | "refused" | "skipped";
+      code?: string | null;
+      reason?: string;
+    }> = [];
+    for (const id of missingIds) {
+      outcomes.push({ patientId: id, outcome: "skipped", reason: "not_found" });
+    }
+    for (const p of selected as any[]) {
+      if (!["paid", "waiting", "in-progress"].includes(p.status)) {
+        outcomes.push({ patientId: p.id, outcome: "skipped", reason: "not_paid" });
+        continue;
+      }
+      if (["waiting", "in-progress"].includes(p.status)) {
+        outcomes.push({ patientId: p.id, outcome: "skipped", reason: "already_in_queue" });
+        continue;
+      }
+      try {
+        await this.registerAndQueuePatient(clinicId, actor, {
+          patientId: p.id,
+          visitType,
+        });
+        outcomes.push({ patientId: p.id, outcome: "queued" });
+      } catch (error: any) {
+        outcomes.push({
+          patientId: p.id,
+          outcome: "refused",
+          code: error?.code ?? null,
+          reason: error?.message ?? "refused",
+        });
+      }
+    }
+    const queued = outcomes.filter((o) => o.outcome === "queued").length;
+    return {
+      outcomes,
+      updatedCount: queued,
+      skippedCount: outcomes.filter((o) => o.outcome !== "queued").length,
+      skippedInProgressCount: outcomes.filter((o) => o.reason === "already_in_queue").length,
+      skippedInProgressIds: outcomes
+        .filter((o) => o.reason === "already_in_queue")
+        .map((o) => o.patientId),
+      skippedUnpaidIds: outcomes
+        .filter((o) => o.reason === "not_paid")
+        .map((o) => o.patientId),
+      missingIds,
+    };
   }
 
   static async updatePatient(
@@ -540,6 +683,26 @@ export class PatientService {
       .limit(1);
 
     if (!currentPatient) throw new Error("Patient not found");
+
+    // Free is not a status the desk can set: it needs a documented waiver on
+    // the visit, exactly like the queue routes (Dec 5: unpaid cannot become
+    // free through a normal PATCH).
+    if (
+      visitGateEnabled() &&
+      updates.paymentStatus === "free" &&
+      currentPatient.paymentStatus !== "free"
+    ) {
+      const condition = currentPatient.activeVisitId
+        ? await VisitService.queueConditionFor(db, currentPatient.activeVisitId)
+        : null;
+      if (!condition?.waiver) {
+        throw new VisitGateError(
+          "waiver_required",
+          409,
+          "A free visit needs a documented waiver for this visit",
+        );
+      }
+    }
 
     // Financial enforcement (service level, mirrors FINANCIAL_RBAC.md):
     // recording money is desk work; voiding, waiving or editing a recorded
@@ -577,7 +740,11 @@ export class PatientService {
         currentPatient.status === "paid" &&
         currentPatient.paymentStatus === "paid"
       ) {
-        throw new Error("Patient is already marked paid");
+        throw new VisitGateError(
+          "already_paid",
+          409,
+          "This visit is already recorded as paid",
+        );
       }
     }
 
@@ -702,17 +869,27 @@ export class PatientService {
           locked.status === "paid" &&
           locked.paymentStatus === "paid"
         ) {
-          throw new Error("Patient is already marked paid");
+          throw new VisitGateError(
+            "already_paid",
+            409,
+            "This visit is already recorded as paid",
+          );
         }
-        // Older visits have no visit id yet: give this one an id inside the same
-        // transaction so the ledger row below can be protected by the unique
-        // index on (clinic_id, visit_id) as well as by the lock.
+        // A payment always points at a visit that really exists. A patient with
+        // no visit id (a legacy arrival, or an arrival from before this table
+        // existed) gets today's real visit opened here; no visit id is ever
+        // minted on its own, and no legacy row is re-assigned.
         let visitId = locked.activeVisitId;
-        // A visit that predates the visit id (a legacy arrival) has its ledger
-        // row written with visit_id NULL, so it needs the linking step below.
-        const legacyVisit = !visitId;
+        const legacyVisit = !locked.activeVisitId;
         if (updates.status === "paid" && !visitId) {
-          visitId = randomUUID();
+          const opened = await VisitService.openOrGetVisitForArrival(tx, {
+            clinicId,
+            patientId,
+            visitType: currentPatient.visitType ?? "New Consultation",
+            assignedDoctorId: currentPatient.assignedDoctorId ?? null,
+            actor: actor!,
+          });
+          visitId = opened.visit.id;
           await tx
             .update(patientsTable)
             .set({ activeVisitId: visitId })
@@ -787,7 +964,16 @@ export class PatientService {
                   "The legacy cash row for this visit is already recorded as paid. Reconcile it before collecting again.",
                 );
               }
-              legacyRow = candidates[0];
+              // v7.1: legacy rows are grandfathered read-only - "legacy
+              // untouched, no rewrite, no backfill". Collecting for this
+              // patient would have to rewrite that row, so the collection
+              // stops here and the desk reconciles it from the legacy report.
+              // Nothing about the row is changed.
+              throw new VisitGateError(
+                "legacy_row_read_only",
+                409,
+                "This patient still has a legacy cash row with no visit. Legacy rows are read-only, so the collection was not recorded and nothing was changed. Reconcile the legacy row before collecting.",
+              );
             }
           }
           const txn = boundRow ?? legacyRow;
@@ -806,9 +992,9 @@ export class PatientService {
                         ? { amount: Number(updates.paymentAmount).toFixed(2) }
                         : {}),
                     }),
-                // The legacy row joins its visit here, so the unique index on
-                // (clinic_id, visit_id) covers it from this point on.
-                ...(visitId && !txn.visitId ? { visitId } : {}),
+                // A legacy row keeps its own linkage: it is never re-assigned
+                // to a visit. Only rows written from now on carry a visit id.
+                ...(visitId && !txn.visitId && !legacyVisit ? { visitId } : {}),
               })
               .where(eq(cashTransactionsTable.id, txn.id));
           } else {

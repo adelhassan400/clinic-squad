@@ -3,6 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db, cashTransactionsTable } from "@workspace/db";
 import { requireAuth, requireActiveClinic, requireFinanceAccess, isClinicFounder } from "../middlewares/auth.js";
 import { canChangeCashStatus } from "../lib/access-policy.js";
+import { visitGateEnabled } from "../services/visit.service.js";
 
 const router = Router({ mergeParams: true });
 router.use(requireAuth, requireActiveClinic);
@@ -64,6 +65,15 @@ router.patch("/:transactionId/status", async (req: any, res) => {
     return res.status(403).json({ error: "Forbidden" });
   }
   const status = req.body?.status;
+  // v7.1: this endpoint only records a collection. Waiving or voiding is a
+  // visit action with an owner-only rule and an audit row, never a ledger edit.
+  if (visitGateEnabled() && status !== "paid") {
+    return res.status(409).json({
+      error:
+        "This endpoint only records a payment. Use the visit waiver or void action to waive or void.",
+      code: "financial_action_required",
+    });
+  }
   if (!["paid", "free", "unpaid"].includes(status)) {
     return res.status(400).json({ error: "Status must be paid, free, or unpaid" });
   }
