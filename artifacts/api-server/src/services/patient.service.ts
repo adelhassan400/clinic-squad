@@ -867,7 +867,16 @@ export class PatientService {
                   "The legacy cash row for this visit is already recorded as paid. Reconcile it before collecting again.",
                 );
               }
-              legacyRow = candidates[0];
+              // v7.1: legacy rows are grandfathered read-only - "legacy
+              // untouched, no rewrite, no backfill". Collecting for this
+              // patient would have to rewrite that row, so the collection
+              // stops here and the desk reconciles it from the legacy report.
+              // Nothing about the row is changed.
+              throw new VisitGateError(
+                "legacy_row_read_only",
+                409,
+                "This patient still has a legacy cash row with no visit. Legacy rows are read-only, so the collection was not recorded and nothing was changed. Reconcile the legacy row before collecting.",
+              );
             }
           }
           const txn = boundRow ?? legacyRow;
