@@ -22,6 +22,7 @@ const DashboardPage = lazy(() => import("@/pages/dashboard"));
 const PatientsPage = lazy(() => import("@/pages/patients"));
 const PatientDetailPage = lazy(() => import("@/pages/patient-detail"));
 const WaitingListPage = lazy(() => import("@/pages/waiting-list"));
+const ReceptionPage = lazy(() => import("@/pages/reception"));
 const CheckoutPage = lazy(() => import("@/pages/checkout"));
 const AppointmentsPage = lazy(() => import("@/pages/appointments"));
 const FinancesPage = lazy(() => import("@/pages/finances"));
@@ -78,6 +79,7 @@ function Router() {
       <Route path="/patients" component={PatientsPage} />
       <Route path="/patients/:id" component={PatientDetailPage} />
       <Route path="/waiting-list" component={WaitingListPage} />
+      <Route path="/reception" component={ReceptionPage} />
       <Route path="/checkout" component={CheckoutPage} />
       <Route path="/appointments" component={AppointmentsPage} />
       <Route path="/finances" component={FinancesPage} />
