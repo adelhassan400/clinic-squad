@@ -408,6 +408,11 @@ export const VisitService = {
     });
     if (!decision.ok) throw decision.error;
 
+    // One row per visit, and a paid visit is not collected twice. A second
+    // collection needs the first one voided.
+    if (await paidCashForVisit(tx, input.visitId)) {
+      throw new VisitGateError("already_paid", 409, "This visit is already recorded as paid");
+    }
     const amount = Number(input.amount).toFixed(2);
     const existing = await paidCashForVisit(tx, input.visitId);
     let cash;

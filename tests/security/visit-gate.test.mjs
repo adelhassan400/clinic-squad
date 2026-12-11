@@ -135,6 +135,16 @@ async function createPatient(clinic, name = "Test Patient") {
 }
 
 /** A non-owner clinic member, minted a token directly: the role is what matters. */
+/** A platform superadmin, so a support session can be started against the clinic. */
+function addSuperadmin(clinic) {
+  const id = `sa-${randomBytes(6).toString("hex")}`;
+  sql(
+    `insert into users (id, email, password_hash, name, role, clinic_id, is_blocked, email_verified_at) values (` +
+      `'${id}', '${id}@example.com', 'x', 'Super Admin', 'superadmin', '${clinic.clinicId}', false, now())`,
+  );
+  return { id, token: mintToken(id) };
+}
+
 function addStaffUser(clinic, role) {
   const id = `staff-${randomBytes(6).toString("hex")}`;
   sql(
@@ -654,4 +664,223 @@ test("an open visit from an earlier day blocks a new arrival with visit_not_toda
   });
   assert.equal(res.status, 409, JSON.stringify(res.json));
   assert.equal(res.json.code, "visit_not_today");
+});
+
+test("appointment check-in uses the appointment's own time zone", async () => {
+  const clinic = await registerClinic("appt-zone");
+  setPrice(clinic);
+  const patientId = await createPatient(clinic);
+  const zone = "Pacific/Kiritimati";
+  const todayThere = new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(new Date());
+  const yesterdayThere = new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(
+    new Date(Date.now() - 24 * 3600 * 1000),
+  );
+  const makeAppt = (date) => {
+    const id = `appt-${randomBytes(6).toString("hex")}`;
+    sql(
+      `insert into appointments (id, clinic_id, patient_id, patient_name, date, time, status, type, fee, time_zone_at_book) ` +
+        `values ('${id}', '${clinic.clinicId}', '${patientId}', 'Appt Patient', '${date}', '10:00', 'scheduled', 'New Consultation', '150.00', '${zone}')`,
+    );
+    return id;
+  };
+
+  const stale = makeAppt(yesterdayThere);
+  const refused = await api(`/clinics/${clinic.clinicId}/patients/register-and-queue`, {
+    method: "POST",
+    token: clinic.token,
+    body: { patientId, appointmentId: stale, visitType: "New Consultation", cashCollected: true, collectedAmount: 150 },
+  });
+  assert.equal(refused.status, 400, JSON.stringify(refused.json));
+  assert.match(String(refused.json.error), /today/i);
+
+  const current = makeAppt(todayThere);
+  const accepted = await api(`/clinics/${clinic.clinicId}/patients/register-and-queue`, {
+    method: "POST",
+    token: clinic.token,
+    body: { patientId, appointmentId: current, visitType: "New Consultation", cashCollected: true, collectedAmount: 150 },
+  });
+  assert.equal(accepted.status, 201, JSON.stringify(accepted.json));
+});
+
+test("a waiver can be revoked, and the visit then leaves the gate closed", async () => {
+  const clinic = await registerClinic("revoke");
+  setPrice(clinic);
+  const patientId = await createPatient(clinic);
+  const opened = await api(`/clinics/${clinic.clinicId}/patients/${patientId}/visits`, {
+    method: "POST",
+    token: clinic.token,
+    body: {},
+  });
+  const visitId = opened.json.id;
+  const waiver = await api(`/clinics/${clinic.clinicId}/visits/${visitId}/waivers`, {
+    method: "POST",
+    token: clinic.token,
+    body: { reason: "إعفاء مؤقت للمراجعة" },
+  });
+  assert.equal(waiver.status, 201, JSON.stringify(waiver.json));
+
+  const revoked = await api(
+    `/clinics/${clinic.clinicId}/visits/${visitId}/waivers/${waiver.json.id}/revoke`,
+    { method: "POST", token: clinic.token, body: { reason: "تم الرجوع عن الإعفاء" } },
+  );
+  assert.equal(revoked.status, 200, JSON.stringify(revoked.json));
+  assert.ok(revoked.json.revokedAt, "the waiver carries its revoke time");
+
+  const queue = await api(`/clinics/${clinic.clinicId}/visits/${visitId}/queue`, {
+    method: "POST",
+    token: clinic.token,
+  });
+  assert.equal(queue.status, 409, JSON.stringify(queue.json));
+  assert.equal(queue.json.code, "payment_required");
+  assert.equal(
+    sqlNumber(`select count(*) from financial_events where visit_id = '${visitId}' and action = 'waiver_revoked'`),
+    1,
+  );
+});
+
+test("the waiver reason boundary is 3 to 200 characters", async () => {
+  const clinic = await registerClinic("reason-boundary");
+  setPrice(clinic);
+  const patientId = await createPatient(clinic);
+  const opened = await api(`/clinics/${clinic.clinicId}/patients/${patientId}/visits`, {
+    method: "POST",
+    token: clinic.token,
+    body: {},
+  });
+  const visitId = opened.json.id;
+
+  const tooLong = await api(`/clinics/${clinic.clinicId}/visits/${visitId}/waivers`, {
+    method: "POST",
+    token: clinic.token,
+    body: { reason: "ا".repeat(201) },
+  });
+  assert.equal(tooLong.status, 400, JSON.stringify(tooLong.json));
+  assert.equal(tooLong.json.code, "invalid_reason");
+
+  const exact = await api(`/clinics/${clinic.clinicId}/visits/${visitId}/waivers`, {
+    method: "POST",
+    token: clinic.token,
+    body: { reason: "ا".repeat(200) },
+  });
+  assert.equal(exact.status, 201, JSON.stringify(exact.json));
+});
+
+test("two concurrent payments on one visit record the money once", async () => {
+  const clinic = await registerClinic("concurrent-pay");
+  setPrice(clinic);
+  const patientId = await createPatient(clinic);
+  const opened = await api(`/clinics/${clinic.clinicId}/patients/${patientId}/visits`, {
+    method: "POST",
+    token: clinic.token,
+    body: {},
+  });
+  const visitId = opened.json.id;
+
+  const [a, b] = await Promise.all([
+    api(`/clinics/${clinic.clinicId}/visits/${visitId}/payments`, { method: "POST", token: clinic.token, body: { amount: 150 } }),
+    api(`/clinics/${clinic.clinicId}/visits/${visitId}/payments`, { method: "POST", token: clinic.token, body: { amount: 150 } }),
+  ]);
+  const statuses = [a.status, b.status].sort();
+  assert.deepEqual(statuses, [201, 409], JSON.stringify([a.json, b.json]));
+  assert.equal(
+    sqlNumber(`select count(*) from cash_transactions where visit_id = '${visitId}'`),
+    1,
+    "one row per visit",
+  );
+  assert.equal(
+    sqlNumber(`select count(*) from financial_events where visit_id = '${visitId}' and action = 'payment_recorded'`),
+    1,
+  );
+});
+
+test("GET visit reports whether the visit can enter the queue", async () => {
+  const clinic = await registerClinic("get-visit");
+  setPrice(clinic);
+  const patientId = await createPatient(clinic);
+  const opened = await api(`/clinics/${clinic.clinicId}/patients/${patientId}/visits`, {
+    method: "POST",
+    token: clinic.token,
+    body: {},
+  });
+  const visitId = opened.json.id;
+
+  const unpaid = await api(`/clinics/${clinic.clinicId}/visits/${visitId}`, { token: clinic.token });
+  assert.equal(unpaid.status, 200);
+  assert.equal(unpaid.json.condition.queueable, false);
+  assert.equal(unpaid.json.condition.paidCashLinkedToVisit, false);
+
+  const paid = await api(`/clinics/${clinic.clinicId}/visits/${visitId}/payments`, {
+    method: "POST",
+    token: clinic.token,
+    body: { amount: 150 },
+  });
+  assert.equal(paid.status, 201, JSON.stringify(paid.json));
+  const after = await api(`/clinics/${clinic.clinicId}/visits/${visitId}`, { token: clinic.token });
+  assert.equal(after.json.condition.queueable, true);
+  assert.equal(after.json.condition.paidCashLinkedToVisit, true);
+});
+
+test("a read-only support session cannot waive, void or record money", async () => {
+  const clinic = await registerClinic("support-visit");
+  const superadmin = addSuperadmin(clinic);
+  const patientId = await createPatient(clinic);
+
+  const opened = await api(`/clinics/${clinic.clinicId}/patients/${patientId}/visits`, {
+    method: "POST",
+    token: clinic.token,
+    body: { visitType: "New Consultation" },
+  });
+  assert.equal(opened.status, 201, JSON.stringify(opened.json));
+  const visitId = opened.json.id;
+
+  const paid = await api(`/clinics/${clinic.clinicId}/visits/${visitId}/payments`, {
+    method: "POST",
+    token: clinic.token,
+    body: { amount: 150 },
+  });
+  assert.equal(paid.status, 201, JSON.stringify(paid.json));
+
+  const started = await api(`/admin/clinics/${clinic.clinicId}/impersonate`, {
+    method: "POST",
+    token: superadmin.token,
+    body: { reason: "the clinic asked for help with a waiver" },
+  });
+  assert.equal(started.status, 200, JSON.stringify(started.json));
+  assert.equal(started.json.impersonation.readOnly, true);
+  const supportToken = started.json.token;
+
+  // A read-only session is the owner's identity, so it must still be refused:
+  // the session's own read-only rule outranks the owner-only money rule.
+  const read = await api(`/clinics/${clinic.clinicId}/visits/${visitId}`, { token: supportToken });
+  assert.equal(read.status, 200, JSON.stringify(read.json));
+
+  const attempts = [
+    [`/clinics/${clinic.clinicId}/visits/${visitId}/waivers`, { reason: "دعم فني" }],
+    [`/clinics/${clinic.clinicId}/visits/${visitId}/waivers/none/revoke`, { reason: "دعم فني" }],
+    [`/clinics/${clinic.clinicId}/visits/${visitId}/payments/void`, { reason: "دعم فني" }],
+    [`/clinics/${clinic.clinicId}/visits/${visitId}/payments`, { amount: 150 }],
+  ];
+  for (const [path, body] of attempts) {
+    const res = await api(path, { method: "POST", token: supportToken, body });
+    assert.equal(res.status, 403, `${path} returned ${res.status}: ${JSON.stringify(res.json)}`);
+    assert.equal(res.json?.code, "impersonation_read_only", path);
+  }
+
+  assert.equal(
+    sqlNumber(`select count(*) from visit_waivers where visit_id = '${visitId}'`),
+    0,
+    "a read-only support session writes no waiver",
+  );
+  assert.equal(
+    sqlNumber(`select count(*) from cash_transactions where visit_id = '${visitId}' and status = 'paid'`),
+    1,
+    "the owner's payment still stands",
+  );
+  assert.equal(
+    sqlNumber(
+      `select count(*) from financial_events where visit_id = '${visitId}' and action in ('waiver_created','waiver_revoked','payment_voided')`,
+    ),
+    0,
+    "no financial event is written by a read-only session",
+  );
 });

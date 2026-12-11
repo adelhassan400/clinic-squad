@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { db } from "@workspace/db";
-import { requireClinicAccess } from "../middlewares/auth.js";
+import { requireAuth, requireClinicAccess } from "../middlewares/auth.js";
 import { VisitService, visitGateEnabled } from "../services/visit.service.js";
 import { VisitGateError } from "../lib/visit-gate.js";
 
@@ -13,7 +13,10 @@ import { VisitGateError } from "../lib/visit-gate.js";
  */
 
 const router = Router({ mergeParams: true });
-router.use(requireClinicAccess);
+// requireAuth carries the support-session read-only guard (and the escalated
+// write audit) that requireClinicAccess alone does not: money and waivers are
+// never writable from a read-only support session.
+router.use(requireAuth, requireClinicAccess);
 
 router.use((req: any, res, next) => {
   if (!visitGateEnabled()) {
