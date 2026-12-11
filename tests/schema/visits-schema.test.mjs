@@ -38,6 +38,8 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const DATABASE_URL = process.env.DATABASE_URL;
 const MIGRATION = path.join(repoRoot, "lib/db/migrations/20261205_visits_schema.sql");
+// Phase 2 carries the two integrity constraints that need the new code live.
+const CONSTRAINTS = path.join(repoRoot, "lib/db/migrations/20261211_visits_schema_constraints.sql");
 
 if (!DATABASE_URL) {
   throw new Error("DATABASE_URL must point at a throwaway PostgreSQL database to run these tests");
@@ -87,6 +89,7 @@ function fails(text, pattern, message) {
 
 function applyMigration() {
   psql(["--single-transaction", "-f", MIGRATION]);
+  psql(["--single-transaction", "-f", CONSTRAINTS]);
 }
 
 const OBJECTS = `
@@ -237,6 +240,42 @@ function queueVisit(visitId, options = {}) {
 // The migration itself
 // ---------------------------------------------------------------------------
 
+test("phase 1 alone leaves the two visit foreign keys out, and phase 2 adds them", () => {
+  resetObjects();
+  psql(["--single-transaction", "-f", MIGRATION]);
+  assert.equal(
+    one(`SELECT count(*) FROM pg_constraint WHERE conname IN
+         ('cash_visit_same_clinic_patient','patients_active_visit_same_patient')`),
+    "0",
+    "phase 1 must not add the two constraints the previous release violates",
+  );
+  assert.equal(one("SELECT count(*) FROM schema_migrations"), "1");
+
+  psql(["--single-transaction", "-f", CONSTRAINTS]);
+  assert.equal(
+    one(`SELECT count(*) FROM pg_constraint WHERE conname IN
+         ('cash_visit_same_clinic_patient','patients_active_visit_same_patient')`),
+    "2",
+    "phase 2 adds both integrity constraints",
+  );
+  assert.equal(one("SELECT count(*) FROM schema_migrations"), "2");
+
+  psql(["--single-transaction", "-f", CONSTRAINTS]);
+  assert.equal(one("SELECT count(*) FROM schema_migrations"), "2", "phase 2 is idempotent");
+});
+
+test("phase 2 refuses to run before phase 1", () => {
+  resetObjects();
+  let failed = false;
+  try {
+    psql(["--single-transaction", "-f", CONSTRAINTS]);
+  } catch (error) {
+    failed = true;
+    assert.match(String(error.message), /phase 1/);
+  }
+  assert.ok(failed, "phase 2 must refuse when the visits tables do not exist yet");
+});
+
 test("the migration is one transaction: a failure leaves nothing behind", () => {
   resetObjects();
   let failed = false;
@@ -322,7 +361,7 @@ test("the migration adopts open legacy visits from stored fields and runs twice 
   applyMigration();
   assert.equal(one("SELECT count(*) FROM visits"), "2", "a second run adopts nothing new");
   assert.equal(one("SELECT count(*) FROM visit_status_transitions"), "6");
-  assert.equal(one("SELECT count(*) FROM schema_migrations"), "1");
+  assert.equal(one("SELECT count(*) FROM schema_migrations"), "2");
 });
 
 // ---------------------------------------------------------------------------

@@ -330,28 +330,6 @@ BEGIN
       FOREIGN KEY (clinic_id, patient_id) REFERENCES patients (clinic_id, id) NOT VALID;
   END IF;
 
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-     WHERE conname = 'cash_visit_same_clinic_patient'
-       AND conrelid = 'cash_transactions'::regclass
-  ) THEN
-    ALTER TABLE cash_transactions
-      ADD CONSTRAINT cash_visit_same_clinic_patient
-      FOREIGN KEY (clinic_id, patient_id, visit_id)
-      REFERENCES visits (clinic_id, patient_id, id) NOT VALID;
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-     WHERE conname = 'patients_active_visit_same_patient'
-       AND conrelid = 'patients'::regclass
-  ) THEN
-    ALTER TABLE patients
-      ADD CONSTRAINT patients_active_visit_same_patient
-      FOREIGN KEY (clinic_id, id, active_visit_id)
-      REFERENCES visits (clinic_id, patient_id, id)
-      DEFERRABLE INITIALLY DEFERRED NOT VALID;
-  END IF;
 END $$;
 
 -- ---------------------------------------------------------------------------

@@ -34,6 +34,15 @@ const OFF_BASE = `http://127.0.0.1:${OFF_PORT}`;
 const SECRET = "test-only-auth-token-secret-0123456789abcdef";
 const DATABASE_URL = process.env.DATABASE_URL;
 
+/** The staged rollout: phase 1 is additive, phase 2 adds the two constraints. */
+const MIGRATION_PHASES =
+  process.env.VISITS_MIGRATION_PHASE === "1"
+    ? ["lib/db/migrations/20261205_visits_schema.sql"]
+    : [
+        "lib/db/migrations/20261205_visits_schema.sql",
+        "lib/db/migrations/20261211_visits_schema_constraints.sql",
+      ];
+
 if (!DATABASE_URL) {
   throw new Error(
     "DATABASE_URL must point at a throwaway PostgreSQL database to run these tests",
@@ -189,12 +198,18 @@ async function startServer({ port, gateOn }) {
 }
 
 before(async () => {
-  // Idempotent: the migration records itself in schema_migrations.
-  execFileSync(
-    "psql",
-    [DATABASE_URL, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", path.join(repoRoot, "lib/db/migrations/20261205_visits_schema.sql")],
-    { encoding: "utf8" },
-  );
+  // Idempotent: each phase records itself in schema_migrations. Phase 1 is the
+  // additive half, phase 2 the two integrity constraints that need this code.
+  // Both run by default, which is the final state. VISITS_MIGRATION_PHASE=1
+  // stops after phase 1, to check the intermediate state the new code lives in
+  // between the schema step and the constraints step.
+  for (const file of MIGRATION_PHASES) {
+    execFileSync(
+      "psql",
+      [DATABASE_URL, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", path.join(repoRoot, file)],
+      { encoding: "utf8" },
+    );
+  }
   const started = await startServer({ port: PORT, gateOn: true });
   server = started.child;
   const off = await startServer({ port: OFF_PORT, gateOn: false });

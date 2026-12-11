@@ -72,8 +72,11 @@ jobs:
                                  visit_status_transitions, support_sessions, schema_migrations CASCADE;
           "
 
-      - name: Apply the migration, one transaction
+      - name: Apply phase 1 (additive: tables, columns, triggers, rules)
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f lib/db/migrations/20261205_visits_schema.sql
+
+      - name: Apply phase 2 (the two integrity constraints)
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f lib/db/migrations/20261211_visits_schema_constraints.sql
 
       - name: Apply it a second time, which must change nothing
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f lib/db/migrations/20261205_visits_schema.sql
