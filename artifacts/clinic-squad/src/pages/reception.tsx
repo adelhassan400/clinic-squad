@@ -2,7 +2,9 @@ import { useMemo, useState } from "react";
 import {
   customFetch,
   useListPatients,
+  useListTeamMembers,
   getListPatientsQueryKey,
+  getListTeamMembersQueryKey,
 } from "@workspace/api-client-react";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/lang";
@@ -63,6 +65,7 @@ export default function ReceptionPage() {
   const clinicId = clinic?.id ?? "";
 
   const [patientId, setPatientId] = useState("");
+  const [doctorId, setDoctorId] = useState("none");
   const [visit, setVisit] = useState<Visit | null>(null);
   const [amount, setAmount] = useState("150");
   const [method, setMethod] = useState<string>("cash");
@@ -73,6 +76,16 @@ export default function ReceptionPage() {
     query: { enabled: !!clinicId, queryKey: getListPatientsQueryKey(clinicId, {}) },
   });
   const rows = useMemo(() => patients?.data ?? [], [patients]);
+
+  const { data: team } = useListTeamMembers(clinicId, {
+    query: { enabled: !!clinicId, queryKey: getListTeamMembersQueryKey(clinicId) },
+  });
+  const doctors = useMemo(
+    // The generated client's TeamMemberRole enum is stale (admin/secretary/nurse)
+    // while the server accepts doctor and assistant too, so compare as a string.
+    () => (team?.members ?? []).filter((m) => (m.role as string) === "doctor"),
+    [team],
+  );
 
   async function run(step: string, work: () => Promise<void>) {
     setBusy(step);
@@ -91,7 +104,13 @@ export default function ReceptionPage() {
     return run("open", async () => {
       const created = await customFetch<Visit>(
         `/api/clinics/${clinicId}/patients/${patientId}/visits`,
-        { method: "POST", body: JSON.stringify({ visitType: "New Consultation" }) },
+        {
+          method: "POST",
+          body: JSON.stringify({
+            visitType: "New Consultation",
+            doctorId: doctorId === "none" ? null : doctorId,
+          }),
+        },
       );
       setVisit(created);
       toast({ title: "تم فتح الزيارة" });
@@ -151,6 +170,20 @@ export default function ReceptionPage() {
                   {rows.map((p: { id: string; name: string; phone?: string | null }) => (
                     <SelectItem key={p.id} value={p.id}>
                       {p.name} — {p.phone ?? ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Label>الطبيب (اختياري)</Label>
+              <Select value={doctorId} onValueChange={setDoctorId}>
+                <SelectTrigger data-testid="select-doctor">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">بدون تعيين</SelectItem>
+                  {doctors.map((d) => (
+                    <SelectItem key={d.id} value={d.id}>
+                      {d.name}
                     </SelectItem>
                   ))}
                 </SelectContent>

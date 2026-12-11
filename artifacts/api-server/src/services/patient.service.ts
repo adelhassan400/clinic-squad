@@ -510,7 +510,13 @@ export class PatientService {
         eq(visitsTable.clinicId, clinicId),
         inArray(visitsTable.status, ["queued", "in_progress"]),
       ];
-      if (doctorId) visitConditions.push(eq(patientsTable.assignedDoctorId, doctorId));
+      if (doctorId) {
+        // Design v7 section 5 and test 41: a doctor sees the visits assigned to
+        // them and the unassigned ones (so a walk-in can be claimed), and never
+        // another doctor's visit. The visit's own doctor wins over the patient's.
+        const owningDoctor = sql`coalesce(${visitsTable.assignedDoctorId}, ${patientsTable.assignedDoctorId})`;
+        visitConditions.push(sql`(${owningDoctor} IS NULL OR ${owningDoctor} = ${doctorId})`);
+      }
       const visitRows = await db
         .select({
           patient: patientsTable,
