@@ -884,3 +884,45 @@ test("a read-only support session cannot waive, void or record money", async () 
     "no financial event is written by a read-only session",
   );
 });
+
+test("a platform superadmin acting directly cannot waive or void", async () => {
+  const clinic = await registerClinic("superadmin-direct");
+  const superadmin = addSuperadmin(clinic);
+  const patientId = await createPatient(clinic);
+  const opened = await api(`/clinics/${clinic.clinicId}/patients/${patientId}/visits`, {
+    method: "POST",
+    token: clinic.token,
+    body: {},
+  });
+  assert.equal(opened.status, 201, JSON.stringify(opened.json));
+  const visitId = opened.json.id;
+
+  // Adel's Dec 11 decision: waive and void stay with the clinic owner. The
+  // platform superadmin is not owner-level for these two actions.
+  const waiver = await api(`/clinics/${clinic.clinicId}/visits/${visitId}/waivers`, {
+    method: "POST",
+    token: superadmin.token,
+    body: { reason: "طلب من الدعم الفني" },
+  });
+  assert.equal(waiver.status, 403, JSON.stringify(waiver.json));
+  assert.equal(waiver.json.code, "not_owner");
+
+  const voided = await api(`/clinics/${clinic.clinicId}/visits/${visitId}/payments/void`, {
+    method: "POST",
+    token: superadmin.token,
+    body: { reason: "طلب من الدعم الفني" },
+  });
+  assert.equal(voided.status, 403, JSON.stringify(voided.json));
+  assert.equal(voided.json.code, "not_owner");
+
+  assert.equal(
+    sqlNumber(`select count(*) from visit_waivers where visit_id = '${visitId}'`),
+    0,
+    "a superadmin writes no waiver",
+  );
+  assert.equal(
+    sqlNumber(`select count(*) from financial_events where visit_id = '${visitId}'`),
+    0,
+    "a superadmin writes no financial event",
+  );
+});
