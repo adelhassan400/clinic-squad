@@ -28,6 +28,7 @@ export const VISIT_GATE_CODES = [
   "legacy_row_read_only",
   "already_paid",
   "visit_not_today",
+  "support_session_not_allowed",
 ] as const;
 
 export type VisitGateCode = (typeof VISIT_GATE_CODES)[number];
@@ -133,10 +134,18 @@ export function decideQueue(condition: {
  */
 export function decideWaiver(input: {
   isOwner: boolean;
+  isSupportSession: boolean;
   reason: unknown;
   visitStatus: VisitStatus | null;
   activeWaiver: boolean;
 }): Decision {
+  if (input.isSupportSession) {
+    return refuse(
+      "support_session_not_allowed",
+      403,
+      "A support session cannot waive a payment; the clinic owner acts directly",
+    );
+  }
   if (!input.isOwner) {
     return refuse("not_owner", 403, "Only the clinic owner can waive a visit payment");
   }
@@ -192,9 +201,17 @@ export function decidePayment(input: {
 /** Voiding a recorded payment: owner only, open visit, nothing to void refused. */
 export function decideVoid(input: {
   isOwner: boolean;
+  isSupportSession: boolean;
   visitStatus: VisitStatus | null;
   hasPaidCash: boolean;
 }): Decision {
+  if (input.isSupportSession) {
+    return refuse(
+      "support_session_not_allowed",
+      403,
+      "A support session cannot void a payment; the clinic owner acts directly",
+    );
+  }
   if (!input.isOwner) {
     return refuse("not_owner", 403, "Only the clinic owner can void a recorded payment");
   }
@@ -211,10 +228,18 @@ export function decideVoid(input: {
 /** Revoking a waiver: owner only, open visit, an active waiver, a real reason. */
 export function decideRevokeWaiver(input: {
   isOwner: boolean;
+  isSupportSession: boolean;
   reason: unknown;
   visitStatus: VisitStatus | null;
   activeWaiver: boolean;
 }): Decision {
+  if (input.isSupportSession) {
+    return refuse(
+      "support_session_not_allowed",
+      403,
+      "A support session cannot revoke a waiver; the clinic owner acts directly",
+    );
+  }
   if (!input.isOwner) {
     return refuse("not_owner", 403, "Only the clinic owner can revoke a waiver");
   }

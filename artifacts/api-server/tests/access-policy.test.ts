@@ -57,6 +57,14 @@ test("waiving and voiding are granted only to the clinic owner", () => {
   assert.equal(canVoidPayment(false), false);
 });
 
+test("a support session never holds the waive or void capability", () => {
+  // Even as the owner's identity, and even after the session is escalated.
+  assert.equal(canWaivePayment(true, true), false);
+  assert.equal(canVoidPayment(true, true), false);
+  assert.equal(canWaivePayment(false, true), false);
+  assert.equal(canVoidPayment(false, true), false);
+});
+
 test("the capability names match the design", () => {
   assert.equal(FINANCE_WAIVE, "finance.waive");
   assert.equal(FINANCE_VOID, "finance.void");

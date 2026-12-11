@@ -47,6 +47,8 @@ export interface VisitActor {
   role: string;
   /** Founding owner of the clinic; resolved here when omitted. */
   isFounder?: boolean;
+  /** True when the request arrives through a support session (read-only or escalated). */
+  supportSession?: boolean;
 }
 
 export function visitGateEnabled(): boolean {
@@ -485,7 +487,8 @@ export const VisitService = {
     const isFounder = await resolveOwner(tx, input.clinicId, input.actor);
     const paidCash = visit ? await paidCashForVisit(tx, input.visitId) : null;
     const decision = decideVoid({
-      isOwner: canVoidPayment(isFounder),
+      isOwner: canVoidPayment(isFounder, input.actor.supportSession === true),
+      isSupportSession: input.actor.supportSession === true,
       visitStatus: (visit?.status ?? null) as VisitStatus | null,
       hasPaidCash: !!paidCash,
     });
@@ -531,7 +534,8 @@ export const VisitService = {
     const isFounder = await resolveOwner(tx, input.clinicId, input.actor);
     const existing = visit ? await activeWaiverForVisit(tx, input.visitId) : null;
     const decision = decideWaiver({
-      isOwner: canWaivePayment(isFounder),
+      isOwner: canWaivePayment(isFounder, input.actor.supportSession === true),
+      isSupportSession: input.actor.supportSession === true,
       reason: input.reason,
       visitStatus: (visit?.status ?? null) as VisitStatus | null,
       activeWaiver: !!existing,
@@ -614,7 +618,8 @@ export const VisitService = {
     const isFounder = await resolveOwner(tx, input.clinicId, input.actor);
     const active = visit ? await activeWaiverForVisit(tx, input.visitId) : null;
     const decision = decideRevokeWaiver({
-      isOwner: canWaivePayment(isFounder),
+      isOwner: canWaivePayment(isFounder, input.actor.supportSession === true),
+      isSupportSession: input.actor.supportSession === true,
       reason: input.reason,
       visitStatus: (visit?.status ?? null) as VisitStatus | null,
       activeWaiver: !!active && active.id === input.waiverId,

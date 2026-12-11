@@ -26,7 +26,13 @@ router.use((req: any, res, next) => {
 });
 
 function actorOf(req: any) {
-  return { id: req.authUser?.id, role: req.authUser?.role };
+  return {
+    id: req.authUser?.id,
+    role: req.authUser?.role,
+    // Waiving and voiding are the owner's own actions; a support session may
+    // not perform them, escalated or not (Adel, Dec 11 2026).
+    supportSession: !!req.authUser?.impersonation,
+  };
 }
 
 function fail(res: any, error: unknown) {

@@ -926,3 +926,68 @@ test("a platform superadmin acting directly cannot waive or void", async () => {
     "a superadmin writes no financial event",
   );
 });
+
+test("an escalated support session still cannot waive or void", async () => {
+  const clinic = await registerClinic("support-escalated");
+  const superadmin = addSuperadmin(clinic);
+  const patientId = await createPatient(clinic);
+  const opened = await api(`/clinics/${clinic.clinicId}/patients/${patientId}/visits`, {
+    method: "POST",
+    token: clinic.token,
+    body: { visitType: "New Consultation" },
+  });
+  assert.equal(opened.status, 201, JSON.stringify(opened.json));
+  const visitId = opened.json.id;
+  const paid = await api(`/clinics/${clinic.clinicId}/visits/${visitId}/payments`, {
+    method: "POST",
+    token: clinic.token,
+    body: { amount: 150 },
+  });
+  assert.equal(paid.status, 201, JSON.stringify(paid.json));
+
+  const started = await api(`/admin/clinics/${clinic.clinicId}/impersonate`, {
+    method: "POST",
+    token: superadmin.token,
+    body: { reason: "the clinic asked for help with a stuck visit" },
+  });
+  assert.equal(started.status, 200, JSON.stringify(started.json));
+  const escalated = await api("/support/escalate", {
+    method: "POST",
+    token: started.json.token,
+    body: { reason: "the visit is stuck and the clinic asked us to look" },
+  });
+  assert.equal(escalated.status, 200, JSON.stringify(escalated.json));
+  assert.equal(escalated.json.impersonation.readOnly, false, "the session may now write");
+  const supportToken = escalated.json.token;
+
+  // Adel's Dec 11 decision: waive and void are the owner's own actions, so a
+  // support session cannot perform them even after it is escalated.
+  const attempts = [
+    [`/clinics/${clinic.clinicId}/visits/${visitId}/waivers`, { reason: "طلب من الدعم" }],
+    [`/clinics/${clinic.clinicId}/visits/${visitId}/waivers/none/revoke`, { reason: "طلب من الدعم" }],
+    [`/clinics/${clinic.clinicId}/visits/${visitId}/payments/void`, { reason: "طلب من الدعم" }],
+  ];
+  for (const [path, body] of attempts) {
+    const res = await api(path, { method: "POST", token: supportToken, body });
+    assert.equal(res.status, 403, `${path} returned ${res.status}: ${JSON.stringify(res.json)}`);
+    assert.equal(res.json?.code, "support_session_not_allowed", path);
+  }
+
+  assert.equal(
+    sqlNumber(`select count(*) from visit_waivers where visit_id = '${visitId}'`),
+    0,
+    "an escalated support session writes no waiver",
+  );
+  assert.equal(
+    sqlNumber(`select count(*) from cash_transactions where visit_id = '${visitId}' and status = 'paid'`),
+    1,
+    "the owner's payment still stands",
+  );
+  assert.equal(
+    sqlNumber(
+      `select count(*) from financial_events where visit_id = '${visitId}' and action in ('waiver_created','waiver_revoked','payment_voided')`,
+    ),
+    0,
+    "an escalated support session writes no financial event",
+  );
+});
