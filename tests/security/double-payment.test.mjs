@@ -234,26 +234,37 @@ test("a payment lands on the visit's own ledger row, not another visit's newer r
   assert.equal(Number(sql(`select sum(amount) from cash_transactions where patient_id='${patient.id}' and status='paid'`)), 600, "both collections are counted once each");
 });
 
-test("a legacy visit's unbound ledger row is linked to the visit, once, under concurrency", async () => {
+test("a legacy unbound ledger row is never rewritten: the collection stops and asks for reconciliation", async () => {
   const patient = await newPatient("Legacy Payer");
   await checkIn(patient.id);
   // Rewind the visit to its pre-migration shape: the ledger row has no visit id
   // and the patient row has no active visit id.
   sql(`update cash_transactions set visit_id=null where patient_id='${patient.id}'`);
   sql(`update patients set active_visit_id=null, status='waiting', payment_status='unpaid', payment_amount='300.00' where id='${patient.id}'`);
+  const before = sql(`select status || '|' || coalesce(visit_id,'NULL') || '|' || amount || '|' || coalesce(payment_method,'NULL') from cash_transactions where patient_id='${patient.id}'`);
+  const visitsBefore = Number(sql(`select count(*) from visits where patient_id='${patient.id}'`));
+  const eventsBefore = Number(sql(`select count(*) from financial_events where patient_id='${patient.id}'`));
 
+  // Dec 11 2026, approved by Adel: legacy rows are read-only. The collection
+  // stops with a clear code and nothing is changed - no status, no amount, no
+  // visit id, no new row, no financial event.
   const results = await Promise.all(Array.from({ length: 5 }, () => markPaid(patient.id)));
-  const ok = results.filter((r) => r.status === 200);
-  const conflict = results.filter((r) => r.status === 409);
-  assert.equal(ok.length, 1, `expected exactly one success: ${JSON.stringify(results.map((r) => [r.status, r.json]))}`);
-  assert.equal(conflict.length, 4, "the other four are rejected as already paid");
+  assert.ok(
+    results.every((r) => r.status === 409),
+    `every request must be refused: ${JSON.stringify(results.map((r) => [r.status, r.json]))}`,
+  );
+  assert.ok(
+    results.every((r) => r.json?.code === "legacy_row_read_only"),
+    `every refusal carries the code: ${JSON.stringify(results.map((r) => r.json?.code))}`,
+  );
 
-  const visitId = sql(`select active_visit_id from patients where id='${patient.id}'`);
-  assert.ok(visitId, "the legacy visit gets an id");
+  const after = sql(`select status || '|' || coalesce(visit_id,'NULL') || '|' || amount || '|' || coalesce(payment_method,'NULL') from cash_transactions where patient_id='${patient.id}'`);
+  assert.equal(after, before, "the legacy row is byte-for-byte unchanged");
   assert.equal(Number(sql(`select count(*) from cash_transactions where patient_id='${patient.id}'`)), 1, "no second payment row is created");
-  const row = sql(`select status || '|' || coalesce(visit_id, 'NULL') from cash_transactions where patient_id='${patient.id}'`);
-  assert.equal(row, `paid|${visitId}`, "the existing legacy row is the one paid, and it now carries the visit id");
-  assert.equal(Number(sql(`select sum(amount) from cash_transactions where patient_id='${patient.id}' and status='paid'`)), 300);
+  assert.equal(sql(`select payment_status from patients where id='${patient.id}'`), "unpaid", "the patient stays unpaid");
+  assert.equal(sql(`select active_visit_id from patients where id='${patient.id}'`), "", "no visit id is minted and left behind");
+  assert.equal(Number(sql(`select count(*) from visits where patient_id='${patient.id}'`)), visitsBefore, "no visit is opened by the refused collection");
+  assert.equal(Number(sql(`select count(*) from financial_events where patient_id='${patient.id}'`)), eventsBefore, "no financial event is written");
 });
 
 test("two legacy rows without a visit are refused instead of guessed", async () => {

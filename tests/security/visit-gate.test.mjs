@@ -392,13 +392,17 @@ test("bulk check-in does not carry an older payment into a new visit", async () 
     `update patients set status = 'paid', payment_status = 'paid', payment_amount = '150.00' where id = '${patientId}'`,
   );
 
+  // v7.1: bulk check-in reports a per-visit outcome, so the refusal appears in
+  // the outcome for this patient instead of failing the whole batch.
   const res = await api(`/clinics/${clinic.clinicId}/patients/bulk-check-in`, {
     method: "POST",
     token: clinic.token,
     body: { patientIds: [patientId], visitType: "New Consultation" },
   });
-  assert.equal(res.status, 409, JSON.stringify(res.json));
-  assert.equal(res.json.code, "payment_required");
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  const outcome = (res.json.outcomes ?? []).find((o) => o.patientId === patientId);
+  assert.equal(outcome?.outcome, "refused", JSON.stringify(res.json));
+  assert.equal(outcome?.code, "payment_required");
   assert.equal(
     sqlNumber(`select count(*) from visits where patient_id = '${patientId}' and status = 'queued'`),
     0,
@@ -556,4 +560,62 @@ test("only the clinic owner can void a recorded payment", async () => {
   assert.equal(refused.status, 403, JSON.stringify(refused.json));
   assert.equal(refused.json.code, "not_owner");
   assert.equal(sql(`select status from cash_transactions where visit_id = '${visitId}'`), "paid");
+});
+
+test("bulk check-in reports one outcome per visit instead of failing the batch", async () => {
+  const clinic = await registerClinic("bulk-outcomes");
+  setPrice(clinic);
+  const paidPatient = await createPatient(clinic, "Paid Arrival");
+  const unpaidPatient = await createPatient(clinic, "Unpaid Arrival");
+
+  // One patient carries a payment, the other has none: the batch must report
+  // both, not refuse both.
+  const paid = await api(`/clinics/${clinic.clinicId}/patients/register-and-queue`, {
+    method: "POST",
+    token: clinic.token,
+    body: { patientId: paidPatient, visitType: "New Consultation", cashCollected: true, collectedAmount: 150 },
+  });
+  assert.equal(paid.status, 201, JSON.stringify(paid.json));
+  sql(`update patients set status = 'paid', payment_status = 'paid', payment_amount = '150.00' where id = '${unpaidPatient}'`);
+
+  const res = await api(`/clinics/${clinic.clinicId}/patients/bulk-check-in`, {
+    method: "POST",
+    token: clinic.token,
+    body: { patientIds: [paidPatient, unpaidPatient], visitType: "New Consultation" },
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  const outcomes = res.json.outcomes ?? [];
+  assert.equal(outcomes.length, 2, JSON.stringify(res.json));
+  const byPatient = Object.fromEntries(outcomes.map((o) => [o.patientId, o]));
+  assert.equal(byPatient[paidPatient].outcome, "skipped", "an arrival already in the queue is reported, not failed");
+  assert.equal(byPatient[unpaidPatient].outcome, "refused");
+  assert.equal(byPatient[unpaidPatient].code, "payment_required");
+  assert.equal(
+    sqlNumber(`select count(*) from visits where patient_id = '${unpaidPatient}' and status = 'queued'`),
+    0,
+  );
+});
+
+test("the cash-transactions endpoint cannot waive or void a payment", async () => {
+  const clinic = await registerClinic("txn-status");
+  setPrice(clinic);
+  const patientId = await createPatient(clinic);
+  const arrival = await api(`/clinics/${clinic.clinicId}/patients/register-and-queue`, {
+    method: "POST",
+    token: clinic.token,
+    body: { patientId, visitType: "New Consultation", cashCollected: true, collectedAmount: 150 },
+  });
+  assert.equal(arrival.status, 201, JSON.stringify(arrival.json));
+  const txnId = sql(`select id from cash_transactions where patient_id = '${patientId}' order by created_at desc limit 1`);
+
+  for (const status of ["free", "unpaid"]) {
+    const res = await api(`/clinics/${clinic.clinicId}/cash-transactions/${txnId}/status`, {
+      method: "PATCH",
+      token: clinic.token,
+      body: { status },
+    });
+    assert.equal(res.status, 409, `${status}: ${JSON.stringify(res.json)}`);
+    assert.equal(res.json.code, "financial_action_required");
+  }
+  assert.equal(sql(`select status from cash_transactions where id = '${txnId}'`), "paid");
 });

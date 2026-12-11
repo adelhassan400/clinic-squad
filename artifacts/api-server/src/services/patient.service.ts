@@ -515,51 +515,68 @@ export class PatientService {
     visitType: string,
     actor: { id: string; role: string },
   ) {
-    return db.transaction(async (tx: any) => {
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtext(${clinicId}))`,
+    // v7.1: per-visit outcomes. One refused patient must not hide the result of
+    // the others, so each arrival runs in its own transaction and reports its
+    // own outcome instead of failing the whole batch.
+    const selected = await db
+      .select()
+      .from(patientsTable)
+      .where(
+        and(
+          eq(patientsTable.clinicId, clinicId),
+          inArray(patientsTable.id, patientIds),
+        ),
       );
-      const selected = await tx
-        .select()
-        .from(patientsTable)
-        .where(
-          and(
-            eq(patientsTable.clinicId, clinicId),
-            inArray(patientsTable.id, patientIds),
-          ),
-        )
-        .for("update");
-      const missingIds = patientIds.filter(
-        (id) => !selected.some((p: any) => p.id === id),
-      );
-      const skippedInProgressIds = selected
-        .filter((p: any) => ["waiting", "in-progress"].includes(p.status))
-        .map((p: any) => p.id);
-      const skippedUnpaidIds = selected
-        .filter(
-          (p: any) => !["paid", "waiting", "in-progress"].includes(p.status),
-        )
-        .map((p: any) => p.id);
-      const eligible = selected.filter((p: any) => p.status === "paid");
-      for (const p of eligible)
-        await this.registerAndQueuePatient(
-          clinicId,
-          actor,
-          { patientId: p.id, visitType },
-          tx,
-        );
-      return {
-        updatedCount: eligible.length,
-        skippedCount:
-          missingIds.length +
-          skippedInProgressIds.length +
-          skippedUnpaidIds.length,
-        skippedInProgressCount: skippedInProgressIds.length,
-        skippedInProgressIds,
-        skippedUnpaidIds,
-        missingIds,
-      };
-    });
+    const missingIds = patientIds.filter(
+      (id) => !selected.some((p: any) => p.id === id),
+    );
+    const outcomes: Array<{
+      patientId: string;
+      outcome: "queued" | "refused" | "skipped";
+      code?: string | null;
+      reason?: string;
+    }> = [];
+    for (const id of missingIds) {
+      outcomes.push({ patientId: id, outcome: "skipped", reason: "not_found" });
+    }
+    for (const p of selected as any[]) {
+      if (!["paid", "waiting", "in-progress"].includes(p.status)) {
+        outcomes.push({ patientId: p.id, outcome: "skipped", reason: "not_paid" });
+        continue;
+      }
+      if (["waiting", "in-progress"].includes(p.status)) {
+        outcomes.push({ patientId: p.id, outcome: "skipped", reason: "already_in_queue" });
+        continue;
+      }
+      try {
+        await this.registerAndQueuePatient(clinicId, actor, {
+          patientId: p.id,
+          visitType,
+        });
+        outcomes.push({ patientId: p.id, outcome: "queued" });
+      } catch (error: any) {
+        outcomes.push({
+          patientId: p.id,
+          outcome: "refused",
+          code: error?.code ?? null,
+          reason: error?.message ?? "refused",
+        });
+      }
+    }
+    const queued = outcomes.filter((o) => o.outcome === "queued").length;
+    return {
+      outcomes,
+      updatedCount: queued,
+      skippedCount: outcomes.filter((o) => o.outcome !== "queued").length,
+      skippedInProgressCount: outcomes.filter((o) => o.reason === "already_in_queue").length,
+      skippedInProgressIds: outcomes
+        .filter((o) => o.reason === "already_in_queue")
+        .map((o) => o.patientId),
+      skippedUnpaidIds: outcomes
+        .filter((o) => o.reason === "not_paid")
+        .map((o) => o.patientId),
+      missingIds,
+    };
   }
 
   static async updatePatient(
