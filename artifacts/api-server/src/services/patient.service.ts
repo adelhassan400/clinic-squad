@@ -231,7 +231,13 @@ export class PatientService {
         if (!appointment) throw new Error("Appointment not found");
         if (appointment.status !== "scheduled")
           throw new Error("Appointment is not scheduled");
-        if (appointment.date !== formatEgyptDate())
+        // The appointment's own zone decides whether it is today, so a clinic
+        // zone change never makes a booked appointment invalid.
+        const appointmentZone = appointment.timeZoneAtBook ?? "Africa/Cairo";
+        const appointmentToday = new Intl.DateTimeFormat("en-CA", {
+          timeZone: appointmentZone,
+        }).format(new Date());
+        if (appointment.date !== appointmentToday)
           throw new Error("Only today's appointments can be checked in");
       }
       const visitType =
@@ -668,7 +674,11 @@ export class PatientService {
         currentPatient.status === "paid" &&
         currentPatient.paymentStatus === "paid"
       ) {
-        throw new Error("Patient is already marked paid");
+        throw new VisitGateError(
+          "already_paid",
+          409,
+          "This visit is already recorded as paid",
+        );
       }
     }
 
@@ -793,7 +803,11 @@ export class PatientService {
           locked.status === "paid" &&
           locked.paymentStatus === "paid"
         ) {
-          throw new Error("Patient is already marked paid");
+          throw new VisitGateError(
+            "already_paid",
+            409,
+            "This visit is already recorded as paid",
+          );
         }
         // A payment always points at a visit that really exists. A patient with
         // no visit id (a legacy arrival, or an arrival from before this table

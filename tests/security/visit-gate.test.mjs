@@ -619,3 +619,39 @@ test("the cash-transactions endpoint cannot waive or void a payment", async () =
   }
   assert.equal(sql(`select status from cash_transactions where id = '${txnId}'`), "paid");
 });
+
+test("marking an already-paid visit paid again returns already_paid", async () => {
+  const clinic = await registerClinic("already-paid");
+  setPrice(clinic);
+  const patientId = await createPatient(clinic);
+  sql(`update patients set status = 'paid', payment_status = 'paid', payment_amount = '150.00' where id = '${patientId}'`);
+
+  const res = await api(`/clinics/${clinic.clinicId}/patients/${patientId}`, {
+    method: "PATCH",
+    token: clinic.token,
+    body: { status: "paid", paymentMethod: "cash" },
+  });
+  assert.equal(res.status, 409, JSON.stringify(res.json));
+  assert.equal(res.json.code, "already_paid");
+});
+
+test("an open visit from an earlier day blocks a new arrival with visit_not_today", async () => {
+  const clinic = await registerClinic("stale-visit");
+  setPrice(clinic);
+  const patientId = await createPatient(clinic);
+
+  // A visit opened yesterday and never closed (synthetic fixture: the insert
+  // trigger derives local_day from opened_at, so nothing is rewritten later).
+  sql(
+    `insert into visits (id, clinic_id, patient_id, visit_type, status, opened_at, opened_by, opened_by_kind, time_zone_at_open, local_day, source) ` +
+      `values ('${randomBytes(8).toString("hex")}', '${clinic.clinicId}', '${patientId}', 'New Consultation', 'open', now() - interval '1 day', '${clinic.userId}', 'member', 'Africa/Cairo', current_date - 1, 'api')`,
+  );
+
+  const res = await api(`/clinics/${clinic.clinicId}/patients/${patientId}/visits`, {
+    method: "POST",
+    token: clinic.token,
+    body: {},
+  });
+  assert.equal(res.status, 409, JSON.stringify(res.json));
+  assert.equal(res.json.code, "visit_not_today");
+});

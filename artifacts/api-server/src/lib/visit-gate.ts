@@ -26,6 +26,8 @@ export const VISIT_GATE_CODES = [
   "cannot_collect",
   "visit_not_found",
   "legacy_row_read_only",
+  "already_paid",
+  "visit_not_today",
 ] as const;
 
 export type VisitGateCode = (typeof VISIT_GATE_CODES)[number];

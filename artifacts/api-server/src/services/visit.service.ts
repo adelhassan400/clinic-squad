@@ -267,7 +267,7 @@ export const VisitService = {
       }
       if (String(existing.localDay) !== todayInZone(zone)) {
         throw new VisitGateError(
-          "invalid_state",
+          "visit_not_today",
           409,
           "This patient has an open visit from an earlier day. Cancel it before opening a new one.",
         );
