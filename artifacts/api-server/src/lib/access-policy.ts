@@ -62,6 +62,25 @@ export function canChangeCashStatus(
   return false;
 }
 
+/**
+ * v7.1 capability names for the two money actions that are owner-level by
+ * identity rather than by role: waiving a payment (create or revoke a waiver)
+ * and voiding a recorded payment. No role grants either one, an admin who is
+ * not the owner cannot use them, and an owner whose role is "doctor" can. The
+ * only input is the founder check the caller already made against
+ * `clinics.owner_id`, so naming them here cannot widen who may act.
+ */
+export const FINANCE_WAIVE = "finance.waive";
+export const FINANCE_VOID = "finance.void";
+
+export function canWaivePayment(isFounder: boolean): boolean {
+  return isFounder === true;
+}
+
+export function canVoidPayment(isFounder: boolean): boolean {
+  return isFounder === true;
+}
+
 // The dashboard summary carries monthly revenue and expenses. Other roles get
 // zeros so the response shape stays the same but no finance figures leak.
 export function dashboardForRole<T extends { monthlyRevenue: number; monthlyExpenses: number }>(

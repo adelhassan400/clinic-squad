@@ -10,7 +10,12 @@ import {
   patientsTable,
   clinicsTable,
 } from "@workspace/db";
-import { canAccessFinance, canCollectPayment } from "../lib/access-policy.js";
+import {
+  canAccessFinance,
+  canCollectPayment,
+  canVoidPayment,
+  canWaivePayment,
+} from "../lib/access-policy.js";
 import {
   decidePayment,
   decideQueue,
@@ -480,7 +485,7 @@ export const VisitService = {
     const isFounder = await resolveOwner(tx, input.clinicId, input.actor);
     const paidCash = visit ? await paidCashForVisit(tx, input.visitId) : null;
     const decision = decideVoid({
-      isOwner: isFounder,
+      isOwner: canVoidPayment(isFounder),
       visitStatus: (visit?.status ?? null) as VisitStatus | null,
       hasPaidCash: !!paidCash,
     });
@@ -526,7 +531,7 @@ export const VisitService = {
     const isFounder = await resolveOwner(tx, input.clinicId, input.actor);
     const existing = visit ? await activeWaiverForVisit(tx, input.visitId) : null;
     const decision = decideWaiver({
-      isOwner: isFounder,
+      isOwner: canWaivePayment(isFounder),
       reason: input.reason,
       visitStatus: (visit?.status ?? null) as VisitStatus | null,
       activeWaiver: !!existing,
@@ -609,7 +614,7 @@ export const VisitService = {
     const isFounder = await resolveOwner(tx, input.clinicId, input.actor);
     const active = visit ? await activeWaiverForVisit(tx, input.visitId) : null;
     const decision = decideRevokeWaiver({
-      isOwner: isFounder,
+      isOwner: canWaivePayment(isFounder),
       reason: input.reason,
       visitStatus: (visit?.status ?? null) as VisitStatus | null,
       activeWaiver: !!active && active.id === input.waiverId,
