@@ -106,6 +106,15 @@ async function paidCashForVisit(tx: any, visitId: string) {
   return row ?? null;
 }
 
+async function anyCashForVisit(tx: any, visitId: string) {
+  const [row] = await tx
+    .select({ id: cashTransactionsTable.id })
+    .from(cashTransactionsTable)
+    .where(eq(cashTransactionsTable.visitId, visitId))
+    .limit(1);
+  return row ?? null;
+}
+
 async function activeWaiverForVisit(tx: any, visitId: string) {
   const [row] = await tx
     .select()
@@ -263,7 +272,14 @@ export const VisitService = {
           "This patient has an open visit from an earlier day. Cancel it before opening a new one.",
         );
       }
-      return { visit: existing, created: false };
+      // An open visit that already carries a ledger row belongs to an arrival
+      // that is being paid or reconciled. A patient who comes back gets a new
+      // visit of their own; nothing is reused across two arrivals.
+      if (await anyCashForVisit(tx, existing.id)) {
+        // fall through to opening a new visit for this arrival
+      } else {
+        return { visit: existing, created: false };
+      }
     }
 
     const [created] = await tx

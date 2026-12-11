@@ -464,3 +464,96 @@ test("with the flag closed the visit endpoints do not exist and arrivals behave 
     "open",
   );
 });
+
+test("a visit with no configured price is refused as price_not_configured", async () => {
+  const clinic = await registerClinic("noprice");
+  const patientId = await createPatient(clinic);
+
+  const res = await api(`/clinics/${clinic.clinicId}/patients/register-and-queue`, {
+    method: "POST",
+    token: clinic.token,
+    body: { patientId, visitType: "New Consultation", cashCollected: false },
+  });
+  assert.equal(res.status, 409, JSON.stringify(res.json));
+  assert.equal(res.json.code, "price_not_configured");
+});
+
+test("free cannot be set through a plain PATCH without a documented waiver", async () => {
+  const clinic = await registerClinic("free-patch");
+  setPrice(clinic);
+  const patientId = await createPatient(clinic);
+
+  const opened = await api(`/clinics/${clinic.clinicId}/patients/${patientId}/visits`, {
+    method: "POST",
+    token: clinic.token,
+    body: {},
+  });
+  assert.equal(opened.status, 201, JSON.stringify(opened.json));
+
+  // PatchPatientBody carries no paymentStatus field at all, so a normal PATCH
+  // cannot waive anything: the field is dropped and the patient stays unpaid.
+  // Free can only come from a documented waiver on the visit.
+  const res = await api(`/clinics/${clinic.clinicId}/patients/${patientId}`, {
+    method: "PATCH",
+    token: clinic.token,
+    body: { paymentStatus: "free" },
+  });
+  assert.notEqual(res.json?.paymentStatus, "free");
+  assert.equal(
+    sql(`select payment_status from patients where id = '${patientId}'`),
+    "unpaid",
+    "a normal PATCH must never make a visit free",
+  );
+  assert.equal(
+    sqlNumber(`select count(*) from visit_waivers where visit_id = '${opened.json.id}'`),
+    0,
+  );
+});
+
+test("an Admin cannot queue an unpaid visit either", async () => {
+  const clinic = await registerClinic("admin-bypass");
+  setPrice(clinic);
+  const patientId = await createPatient(clinic);
+  const admin = addStaffUser(clinic, "admin");
+
+  const res = await api(`/clinics/${clinic.clinicId}/patients/register-and-queue`, {
+    method: "POST",
+    token: admin.token,
+    body: { patientId, visitType: "New Consultation", cashCollected: false },
+  });
+  assert.equal(res.status, 409, JSON.stringify(res.json));
+  assert.equal(res.json.code, "payment_required");
+  assert.equal(
+    sqlNumber(`select count(*) from visits where patient_id = '${patientId}' and status = 'queued'`),
+    0,
+  );
+});
+
+test("only the clinic owner can void a recorded payment", async () => {
+  const clinic = await registerClinic("void-owner");
+  setPrice(clinic);
+  const patientId = await createPatient(clinic);
+  const opened = await api(`/clinics/${clinic.clinicId}/patients/${patientId}/visits`, {
+    method: "POST",
+    token: clinic.token,
+    body: {},
+  });
+  const visitId = opened.json.id;
+
+  const paid = await api(`/clinics/${clinic.clinicId}/visits/${visitId}/payments`, {
+    method: "POST",
+    token: clinic.token,
+    body: { amount: 150, method: "cash" },
+  });
+  assert.equal(paid.status, 201, JSON.stringify(paid.json));
+
+  const admin = addStaffUser(clinic, "admin");
+  const refused = await api(`/clinics/${clinic.clinicId}/visits/${visitId}/payments/void`, {
+    method: "POST",
+    token: admin.token,
+    body: { reason: "محاولة إلغاء من غير المالك" },
+  });
+  assert.equal(refused.status, 403, JSON.stringify(refused.json));
+  assert.equal(refused.json.code, "not_owner");
+  assert.equal(sql(`select status from cash_transactions where visit_id = '${visitId}'`), "paid");
+});

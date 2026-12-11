@@ -13,7 +13,7 @@ import { randomUUID } from "crypto";
 import { canAccessFinance, canCollectPayment } from "../lib/access-policy.js";
 import { resolveVisitPrice } from "../lib/visit-prices.js";
 import { VisitService, visitGateEnabled, logArrivalPayment } from "./visit.service.js";
-import { decideQueue } from "../lib/visit-gate.js";
+import { decideQueue, VisitGateError } from "../lib/visit-gate.js";
 
 export interface PatientActor {
   id: string;
@@ -595,6 +595,26 @@ export class PatientService {
 
     if (!currentPatient) throw new Error("Patient not found");
 
+    // Free is not a status the desk can set: it needs a documented waiver on
+    // the visit, exactly like the queue routes (Dec 5: unpaid cannot become
+    // free through a normal PATCH).
+    if (
+      visitGateEnabled() &&
+      updates.paymentStatus === "free" &&
+      currentPatient.paymentStatus !== "free"
+    ) {
+      const condition = currentPatient.activeVisitId
+        ? await VisitService.queueConditionFor(db, currentPatient.activeVisitId)
+        : null;
+      if (!condition?.waiver) {
+        throw new VisitGateError(
+          "waiver_required",
+          409,
+          "A free visit needs a documented waiver for this visit",
+        );
+      }
+    }
+
     // Financial enforcement (service level, mirrors FINANCIAL_RBAC.md):
     // recording money is desk work; voiding, waiving or editing a recorded
     // payment is owner-level. The founding owner counts as both.
@@ -758,15 +778,21 @@ export class PatientService {
         ) {
           throw new Error("Patient is already marked paid");
         }
-        // Older visits have no visit id yet: give this one an id inside the same
-        // transaction so the ledger row below can be protected by the unique
-        // index on (clinic_id, visit_id) as well as by the lock.
+        // A payment always points at a visit that really exists. A patient with
+        // no visit id (a legacy arrival, or an arrival from before this table
+        // existed) gets today's real visit opened here; no visit id is ever
+        // minted on its own, and no legacy row is re-assigned.
         let visitId = locked.activeVisitId;
-        // A visit that predates the visit id (a legacy arrival) has its ledger
-        // row written with visit_id NULL, so it needs the linking step below.
-        const legacyVisit = !visitId;
+        const legacyVisit = !locked.activeVisitId;
         if (updates.status === "paid" && !visitId) {
-          visitId = randomUUID();
+          const opened = await VisitService.openOrGetVisitForArrival(tx, {
+            clinicId,
+            patientId,
+            visitType: currentPatient.visitType ?? "New Consultation",
+            assignedDoctorId: currentPatient.assignedDoctorId ?? null,
+            actor: actor!,
+          });
+          visitId = opened.visit.id;
           await tx
             .update(patientsTable)
             .set({ activeVisitId: visitId })
@@ -860,9 +886,9 @@ export class PatientService {
                         ? { amount: Number(updates.paymentAmount).toFixed(2) }
                         : {}),
                     }),
-                // The legacy row joins its visit here, so the unique index on
-                // (clinic_id, visit_id) covers it from this point on.
-                ...(visitId && !txn.visitId ? { visitId } : {}),
+                // A legacy row keeps its own linkage: it is never re-assigned
+                // to a visit. Only rows written from now on carry a visit id.
+                ...(visitId && !txn.visitId && !legacyVisit ? { visitId } : {}),
               })
               .where(eq(cashTransactionsTable.id, txn.id));
           } else {
