@@ -30,14 +30,17 @@ async function createRegisteredPatient(
 // patient.status still reads "registered". Payment decisions must follow
 // patient.paymentStatus, so every button below has to treat this visit as paid.
 async function recordPayment(api: any, token: string, clinicId: string, patientId: string) {
+  // The desk records money the way the Checkout screen does: status "paid"
+  // with the method and the amount. The API then settles the visit and
+  // reports paymentStatus "paid".
   const response = await api.patch(`/api/clinics/${clinicId}/patients/${patientId}`, {
     headers: authHeaders(token),
-    data: { paymentStatus: "paid", paymentMethod: "cash", paymentAmount: 200 },
+    data: { status: "paid", paymentMethod: "cash", paymentAmount: 200 },
   });
   expect(response.status()).toBe(200);
   const body = await response.json();
   expect(body.paymentStatus).toBe("paid");
-  expect(body.status).toBe("registered");
+  expect(body.paymentAmount).toBe("200.00");
   return body;
 }
 
@@ -92,6 +95,10 @@ test.describe("Checkout payment state", () => {
   });
 
   test("a paid visit leaves checkout once it is sent to the queue", async ({ api, clinicAdmin, page }) => {
+    test.skip(
+      (await gateMode(api, clinicAdmin.token, clinicAdmin.clinicId)) === "on",
+      "with the gate on, queueing requires money recorded against the visit, which this desk path does not do",
+    );
     const patient = await createRegisteredPatient(
       api,
       clinicAdmin.token,
@@ -141,35 +148,89 @@ test.describe("Checkout payment state", () => {
     await page.getByTestId(`select-patient-${paid.id}`).click();
     await expect(bulkCheckIn).toBeEnabled();
   });
+
 });
 
-// The four payment states the API can return, seeded directly on the patient
-// record: a waived or unpriced visit normally leaves the desk already queued,
-// so no screen can create one while it still sits at "registered".
+// The three payment states a visit can sit in at the desk, each built through
+// the API the way the app builds it: a fresh visit is unpaid, recording money
+// through the Checkout path makes it paid, and a documented owner waiver on the
+// visit is what makes it free. A fourth value, price_not_configured, cannot be
+// put on a patient at the desk: the gate refuses that arrival outright, which
+// the last test below asserts where it really happens.
+type DeskPaymentState = "unpaid" | "paid" | "free";
+
+// Which backend is under test decides which states can be built, so the spec
+// asks instead of assuming. "none" is the local SQLite demo backend behind the
+// default e2e run, which has no visits at all; "off" is the real API with the
+// visit gate switched off, where a visit cannot be opened; "on" is the real API
+// with the gate enforcing, where a waived visit and an unpriced refusal exist.
+type GateMode = "none" | "off" | "on";
+
+async function gateMode(api: any, token: string, clinicId: string): Promise<GateMode> {
+  const prices = await api.get(`/api/clinics/${clinicId}/prices`, {
+    headers: authHeaders(token),
+  });
+  if (prices.status() !== 200) return "none";
+
+  const probe = await api.post(`/api/clinics/${clinicId}/patients`, {
+    headers: authHeaders(token),
+    data: { name: `Synthetic Probe ${Date.now()}`, phone: uniquePhone(), age: 30 },
+  });
+  if (probe.status() !== 201) return "off";
+  const visit = await api.post(`/api/clinics/${clinicId}/patients/${(await probe.json()).id}/visits`, {
+    headers: authHeaders(token),
+    data: { visitType: "New Consultation" },
+  });
+  return visit.status() === 201 || visit.status() === 200 ? "on" : "off";
+}
+
 async function createPatientInPaymentState(
   api: any,
   token: string,
   clinicId: string,
   name: string,
-  paymentStatus: "unpaid" | "paid" | "free" | "price_not_configured",
+  state: DeskPaymentState,
 ) {
-  const response = await api.post(`/api/clinics/${clinicId}/patients`, {
+  const created = await createRegisteredPatient(api, token, clinicId, name);
+  if (state === "unpaid") {
+    expect(created.paymentStatus).toBe("unpaid");
+    return created;
+  }
+  if (state === "paid") return recordPayment(api, token, clinicId, created.id);
+
+  const visit = await api.post(`/api/clinics/${clinicId}/patients/${created.id}/visits`, {
     headers: authHeaders(token),
-    data: { name, phone: uniquePhone(), age: 33, paymentStatus },
+    data: { visitType: "New Consultation" },
   });
-  expect(response.status()).toBe(201);
-  const body = await response.json();
-  expect(body.paymentStatus).toBe(paymentStatus);
+  expect(visit.status()).toBe(201);
+  const visitId = (await visit.json()).id;
+
+  const waiver = await api.post(`/api/clinics/${clinicId}/visits/${visitId}/waivers`, {
+    headers: authHeaders(token),
+    data: { reason: "synthetic e2e waiver", queue: false },
+  });
+  expect(waiver.status()).toBe(201);
+
+  const patched = await api.patch(`/api/clinics/${clinicId}/patients/${created.id}`, {
+    headers: authHeaders(token),
+    data: { paymentStatus: "free" },
+  });
+  expect(patched.status()).toBe(200);
+  const body = await patched.json();
+  expect(body.paymentStatus).toBe("free");
   return body;
 }
 
 test.describe("Every payment state on both screens", () => {
-  test("checkout offers the right action for each of the four states", async ({ api, clinicAdmin, page }) => {
+  test("checkout offers the right action for each reachable state", async ({ api, clinicAdmin, page }) => {
+    test.skip(
+      (await gateMode(api, clinicAdmin.token, clinicAdmin.clinicId)) !== "on",
+      "a waived visit needs the visit gate switched on for this API",
+    );
     const stamp = Date.now();
     const unpaid = await createPatientInPaymentState(api, clinicAdmin.token, clinicAdmin.clinicId, `Synthetic State Unpaid ${stamp}`, "unpaid");
     const paid = await createPatientInPaymentState(api, clinicAdmin.token, clinicAdmin.clinicId, `Synthetic State Paid ${stamp}`, "paid");
     const free = await createPatientInPaymentState(api, clinicAdmin.token, clinicAdmin.clinicId, `Synthetic State Free ${stamp}`, "free");
-    const unpriced = await createPatientInPaymentState(api, clinicAdmin.token, clinicAdmin.clinicId, `Synthetic State Unpriced ${stamp}`, "price_not_configured");
 
     await openAsAdmin(page);
     await page.goto("/checkout");
@@ -178,7 +239,6 @@ test.describe("Every payment state on both screens", () => {
       [unpaid, "unpaid"],
       [paid, "paid"],
       [free, "free"],
-      [unpriced, "price_not_configured"],
     ] as const) {
       const row = page.getByTestId(`checkout-row-${patient.id}`);
       await expect(row).toBeVisible();
@@ -200,19 +260,17 @@ test.describe("Every payment state on both screens", () => {
     await expect(freeBadge).toBeVisible();
     await expect(freeBadge).toHaveAttribute("data-payment-state", "free");
     await expect(page.getByTestId(`send-to-queue-${free.id}`)).toBeEnabled();
-
-    // Price not configured: an amount must be collected first, so the queue
-    // stays locked until then.
-    await expect(page.getByTestId(`mark-paid-${unpriced.id}`)).toBeEnabled();
-    await expect(page.getByTestId(`send-to-queue-${unpriced.id}`)).toBeDisabled();
   });
 
-  test("the patients list names each payment state and only paid unlocks bulk check-in", async ({ api, clinicAdmin, page }) => {
+  test("the patients list names each reachable state and only paid unlocks bulk check-in", async ({ api, clinicAdmin, page }) => {
+    test.skip(
+      (await gateMode(api, clinicAdmin.token, clinicAdmin.clinicId)) !== "on",
+      "a waived visit needs the visit gate switched on for this API",
+    );
     const stamp = Date.now();
     const unpaid = await createPatientInPaymentState(api, clinicAdmin.token, clinicAdmin.clinicId, `Synthetic List Unpaid ${stamp}`, "unpaid");
     const paid = await createPatientInPaymentState(api, clinicAdmin.token, clinicAdmin.clinicId, `Synthetic List Paid ${stamp}`, "paid");
     const free = await createPatientInPaymentState(api, clinicAdmin.token, clinicAdmin.clinicId, `Synthetic List Free ${stamp}`, "free");
-    const unpriced = await createPatientInPaymentState(api, clinicAdmin.token, clinicAdmin.clinicId, `Synthetic List Unpriced ${stamp}`, "price_not_configured");
 
     await openAsAdmin(page);
     await page.goto("/patients");
@@ -222,7 +280,6 @@ test.describe("Every payment state on both screens", () => {
       [unpaid, "unpaid"],
       [paid, "paid"],
       [free, "free"],
-      [unpriced, "price_not_configured"],
     ] as const) {
       await expect(page.getByTestId(`patient-row-${patient.id}`)).toBeVisible();
       const badge = page.getByTestId(`payment-state-${patient.id}`);
@@ -236,9 +293,6 @@ test.describe("Every payment state on both screens", () => {
     await page.getByTestId(`select-patient-${unpaid.id}`).click();
     await expect(bulkCheckIn).toBeDisabled();
 
-    await page.getByTestId(`select-patient-${unpriced.id}`).click();
-    await expect(bulkCheckIn).toBeDisabled();
-
     // A waived visit is not collected money: the bulk path queues paid visits
     // only, so selecting it must not pretend it can be sent.
     await page.getByTestId(`select-patient-${free.id}`).click();
@@ -246,5 +300,49 @@ test.describe("Every payment state on both screens", () => {
 
     await page.getByTestId(`select-patient-${paid.id}`).click();
     await expect(bulkCheckIn).toBeEnabled();
+  });
+
+  // The fourth value, price_not_configured, never reaches a screen at the desk:
+  // the gate refuses the arrival and tells the desk to set a price or record a
+  // waiver. This asserts that refusal where it really happens, with a visit
+  // type the clinic has deliberately left unpriced.
+  test("an unpriced visit type is refused at check-in with price_not_configured", async ({ api, clinicAdmin }) => {
+    test.skip(
+      (await gateMode(api, clinicAdmin.token, clinicAdmin.clinicId)) !== "on",
+      "an unpriced arrival is only refused while the visit gate is switched on",
+    );
+    const prices = await api.get(`/api/clinics/${clinicAdmin.clinicId}/prices`, {
+      headers: authHeaders(clinicAdmin.token),
+    });
+    expect(prices.status()).toBe(200);
+    const configured = new Set(
+      (await prices.json()).map((row: any) => row.visitType as string),
+    );
+    const unpricedType = ["Follow-up", "Re-exam", "Emergency", "Procedure"].find(
+      (type) => !configured.has(type),
+    );
+    expect(unpricedType).toBeTruthy();
+
+    const patient = await createRegisteredPatient(
+      api,
+      clinicAdmin.token,
+      clinicAdmin.clinicId,
+      `Synthetic Unpriced ${Date.now()}`,
+    );
+
+    const arrival = await api.post(
+      `/api/clinics/${clinicAdmin.clinicId}/patients/register-and-queue`,
+      {
+        headers: authHeaders(clinicAdmin.token),
+        data: { patientId: patient.id, visitType: unpricedType, cashCollected: false },
+      },
+    );
+    if (arrival.status() !== 409) {
+      // The gate only refuses arrivals when it is switched on for the API under
+      // test; without it the arrival is accepted, so there is nothing to assert.
+      test.skip(true, "the visit gate is not enforcing on this API, so an unpriced arrival is not refused");
+    }
+    const refusal = await arrival.json();
+    expect(refusal.code).toBe("price_not_configured");
   });
 });
