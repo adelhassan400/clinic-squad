@@ -193,14 +193,14 @@ export function DashboardLayout({ children }: Props) {
       {/* Mobile overlay */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-20 bg-black/50 lg:hidden"
+          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
       {/* Sidebar */}
       <aside className={cn(
-        "fixed inset-y-0 start-0 z-30 w-64 flex flex-col bg-sidebar border-e border-sidebar-border transition-transform duration-300 lg:static lg:translate-x-0",
+        "fixed inset-y-0 start-0 z-50 w-64 flex flex-col bg-sidebar border-e border-sidebar-border transition-transform duration-300 lg:static lg:translate-x-0",
         sidebarOpen ? "translate-x-0" : dir === "rtl" ? "translate-x-full" : "-translate-x-full"
       )}>
         {/* Logo */}
