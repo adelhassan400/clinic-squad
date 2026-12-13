@@ -5,7 +5,7 @@ import { useLang } from "@/lib/lang";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { Button } from "@/components/ui/button";
 import { SUPPORT_WHATSAPP, whatsappUrl } from "@/lib/whatsapp";
-import { Shield, Clock, MessageCircle, Check, Copy, LogOut, Loader2 } from "lucide-react";
+import { Shield, MessageCircle, Check, Copy, LogOut, Loader2 } from "lucide-react";
 
 function buildWhatsappMessage(name: string | undefined, requestNumber: string | null | undefined): string {
   const safeName = (name ?? "").trim() || "there";
@@ -99,18 +99,12 @@ export default function PendingActivationPage() {
           >
             {t("pending.headline")}
           </h1>
-          <p
-            className="mt-3 text-muted-foreground leading-relaxed"
-            data-testid="text-pending-body"
-          >
-            {t("pending.body")}
-          </p>
 
-          <div className="mt-7 rounded-2xl border border-primary/20 bg-primary/[0.04] p-5">
+          <div className="mt-6 rounded-2xl border border-primary/20 bg-primary/[0.04] px-5 py-4">
             <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
               {t("pending.reqNum")}
             </p>
-            <div className="mt-2 flex items-center gap-3">
+            <div className="mt-1.5 flex items-center gap-3">
               <p
                 className="font-mono text-2xl sm:text-3xl font-bold tracking-[0.08em] text-foreground break-all"
                 data-testid="text-request-number"
@@ -130,74 +124,49 @@ export default function PendingActivationPage() {
                 </button>
               )}
             </div>
-            <p className="mt-2 text-sm text-muted-foreground">{t("pending.reqNumNote")}</p>
           </div>
 
-          <div className="mt-7">
-            <h2 className="text-sm font-semibold text-foreground">{t("pending.next")}</h2>
-            <ol className="mt-4 space-y-4">
-              <li className="flex gap-3">
-                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
-                  <Check className="w-3 h-3" />
-                </span>
-                <div>
-                  <p className="text-sm font-medium text-foreground">{t("pending.step1")}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">{t("pending.step1Note")}</p>
-                </div>
-              </li>
-              <li className="flex gap-3">
-                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-primary bg-card">
-                  <Clock className="w-3 h-3 text-primary" />
-                </span>
-                <div>
-                  <p className="text-sm font-medium text-foreground">{t("pending.step2b")}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">{t("pending.step2Note")}</p>
-                </div>
-              </li>
-              <li className="flex gap-3 opacity-60">
-                <span className="mt-0.5 h-5 w-5 shrink-0 rounded-full border-2 border-muted-foreground/40" />
-                <div>
-                  <p className="text-sm font-medium text-foreground">{t("pending.step3")}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">{t("pending.step3Note")}</p>
-                </div>
-              </li>
-            </ol>
-          </div>
+          <h2 className="mt-7 text-sm font-semibold text-foreground">{t("pending.next")}</h2>
+          <ol className="mt-3 space-y-3">
+            <li className="flex items-center gap-3">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                <Check className="w-3 h-3" />
+              </span>
+              <p className="text-sm text-muted-foreground line-through decoration-muted-foreground/40">
+                {t("pending.step1")}
+              </p>
+            </li>
+            <li className="flex items-center gap-3">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-primary bg-card">
+                <span className="h-1.5 w-1.5 rounded-full bg-primary motion-safe:animate-pulse" />
+              </span>
+              <p className="text-sm font-medium text-foreground">
+                {t("pending.step2b")}
+                <span className="ml-1.5 font-normal text-muted-foreground">({t("pending.step2Note")})</span>
+              </p>
+            </li>
+            <li className="flex items-center gap-3 opacity-60">
+              <span className="h-5 w-5 shrink-0 rounded-full border-2 border-muted-foreground/40" />
+              <p className="text-sm text-muted-foreground">{t("pending.step3")}</p>
+            </li>
+          </ol>
 
-          <div className="mt-7 rounded-xl border border-border bg-muted/30 p-4">
-            <p className="text-sm leading-relaxed text-muted-foreground">{t("pending.expectation")}</p>
-          </div>
+          <a
+            href={whatsappSupportUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="link-whatsapp-activate"
+            className="mt-7 inline-flex w-fit items-center gap-1.5 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded"
+          >
+            <MessageCircle className="w-4 h-4" />
+            {t("pending.support")}
+          </a>
 
-          <div className="mt-6 flex flex-col gap-1 text-sm">
-            <p className="text-muted-foreground">{t("pending.supportLead")}</p>
-            <a
-              href={whatsappSupportUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="link-whatsapp-activate"
-              className="inline-flex w-fit items-center gap-1.5 font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded"
-            >
-              <MessageCircle className="w-4 h-4" />
-              {t("pending.support")}
-            </a>
-          </div>
-
-          <dl className="mt-8 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 border-t border-border/60 pt-5 text-sm">
-            <div>
-              <dt className="text-xs uppercase tracking-wide text-muted-foreground">{t("pending.clinic")}</dt>
-              <dd className="mt-0.5 font-medium text-foreground" data-testid="text-clinic-name">
-                {clinic.name}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs uppercase tracking-wide text-muted-foreground">{t("pending.account")}</dt>
-              <dd className="mt-0.5 font-medium text-foreground" data-testid="text-user-name">
-                {user.name}
-              </dd>
-            </div>
-          </dl>
-
-          <p className="mt-6 text-xs text-muted-foreground">{t("pending.footer")}</p>
+          <p className="mt-8 text-xs text-muted-foreground">
+            <span data-testid="text-clinic-name">{clinic.name}</span>
+            <span className="mx-1.5 text-muted-foreground/50">·</span>
+            <span data-testid="text-user-name">{user.name}</span>
+          </p>
         </div>
       </main>
     </div>
