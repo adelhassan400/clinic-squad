@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Receipt, Wallet, CheckCircle2, Loader2, Printer } from "lucide-react";
+import { Receipt, Wallet, CheckCircle2, Loader2, Printer, BadgeCheck } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useCurrency } from "@/lib/currency";
 import { useVisitTypePrices } from "@/lib/visit-prices";
@@ -23,6 +23,14 @@ import type { VisitType } from "@/lib/visit-types";
 import { cn } from "@/lib/utils";
 
 type PaymentMethod = "cash" | "vodafone_cash" | "instapay" | "card" | "other";
+
+// A visit stays on this screen while it still needs the desk: before payment
+// (status "registered") and after payment until it is sent to the queue. The
+// API still records the paid step as status "paid", a value outside the
+// declared PatientStatus, so it is listed here by value rather than compared
+// against the enum. Anything past payment (waiting, in-progress, completed)
+// has left checkout.
+const CHECKOUT_STATUSES: string[] = ["registered", "paid"];
 
 type PaymentPatient = {
   id: string;
@@ -55,7 +63,7 @@ export default function CheckoutPage() {
   const [receipt, setReceipt] = useState<{ patient: PaymentPatient; amount: number | null; method: PaymentMethod; reference: string; receivedAt: string } | null>(null);
 
   const readyForPayment = (data?.data ?? [])
-    .filter((p) => p.status === "registered" || p.status === "paid")
+    .filter((p) => CHECKOUT_STATUSES.includes(p.status))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   const totalDue = readyForPayment
@@ -221,6 +229,7 @@ export default function CheckoutPage() {
                   <div
                     key={p.id}
                     data-testid={`checkout-row-${p.id}`}
+                    data-payment-state={p.paymentStatus ?? "unpaid"}
                     className="grid grid-cols-[110px_minmax(180px,1fr)_minmax(150px,1fr)_140px_130px_210px] gap-4 items-center px-6 py-4 border-b border-border last:border-0 hover:bg-muted/30 transition-colors"
                   >
                     <span className="text-sm font-mono font-semibold px-2.5 py-1 rounded bg-primary/10 text-primary border border-primary/20 text-center">
@@ -243,10 +252,23 @@ export default function CheckoutPage() {
                       )}
                     </span>
                     <div className="flex items-center gap-1">
+                      {p.paymentStatus === "free" ? (
+                        // A waived visit is settled: there is no money to collect
+                        // and no "Mark Paid" action to offer. It still goes to the
+                        // queue through the approved waiver path.
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-xs font-medium text-sky-700 dark:text-sky-300"
+                          data-testid={`payment-state-${p.id}`}
+                          data-payment-state="free"
+                        >
+                          <BadgeCheck className="w-3.5 h-3.5" />
+                          {t("checkout.free")}
+                        </span>
+                      ) : (
                       <Button
                         size="sm"
                         onClick={() => openPaymentDialog(p)}
-                        disabled={patchPatient.isPending || p.status === "paid"}
+                        disabled={patchPatient.isPending || p.paymentStatus === "paid"}
                         data-testid={`mark-paid-${p.id}`}
                       >
                         {patchPatient.isPending && patchPatient.variables?.patientId === p.id ? (
@@ -254,13 +276,17 @@ export default function CheckoutPage() {
                         ) : (
                           <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
                         )}
-                        {p.status === "paid" ? t("checkout.paid") : t("checkout.markPaid")}
+                        {p.paymentStatus === "paid" ? t("checkout.paid") : t("checkout.markPaid")}
                       </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"
                         onClick={() => handleSendToQueue(p.id, p.name)}
-                        disabled={patchPatient.isPending || p.status !== "paid"}
+                        disabled={
+                          patchPatient.isPending ||
+                          (p.paymentStatus !== "paid" && p.paymentStatus !== "free")
+                        }
                         data-testid={`send-to-queue-${p.id}`}
                       >
                         {patchPatient.isPending && patchPatient.variables?.patientId === p.id && (
@@ -317,7 +343,7 @@ export default function CheckoutPage() {
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setPaymentPatient(null)} disabled={patchPatient.isPending}>{t("common.cancel")}</Button>
-              <Button type="button" onClick={handleMarkPaid} disabled={patchPatient.isPending}>
+              <Button type="button" onClick={handleMarkPaid} disabled={patchPatient.isPending} data-testid="button-confirm-payment">
                 {patchPatient.isPending ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
                 {t("checkout.confirmPayment")}
               </Button>
