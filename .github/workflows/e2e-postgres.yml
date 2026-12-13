@@ -1,0 +1,156 @@
+name: Payment state on PostgreSQL
+
+# The default e2e workflow runs the API on the local SQLite demo backend, which
+# has no visits, no waivers and no prices, so the payment-state spec skips the
+# tests that need them. This job runs the same spec against a real PostgreSQL
+# database and the real Express API with the visit gate switched on, in this job
+# only. Nothing here touches a deployed environment: the database is the service
+# container below, created empty for the run and thrown away with it.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  payment-state:
+    name: Payment state on PostgreSQL 17
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cs
+          POSTGRES_PASSWORD: cs
+          POSTGRES_DB: clinicsquad_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # The only database this job ever talks to.
+      DATABASE_URL: postgres://cs:cs@127.0.0.1:5432/clinicsquad_e2e
+      # The gate is on for this job only, so the visit, waiver and price paths
+      # the spec needs are actually live.
+      VISITS_GATE_ENABLED: "1"
+      E2E_BASE_URL: http://127.0.0.1:5000
+      AUTH_TOKEN_SECRET: ci-only-secret-not-used-anywhere-else-0123456789
+      PORT: "8080"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browsers
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Confirm the temporary database answers
+        run: |
+          psql --version
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'select current_database(), version();'
+
+      - name: Build the database package
+        run: pnpm --filter @workspace/db run build
+
+      - name: Create the base schema
+        working-directory: lib/db
+        run: pnpm exec drizzle-kit push --dialect=postgresql --schema=./dist/schema/index.js --url="$DATABASE_URL" --force
+
+      - name: Clear the objects the visit migrations own
+        # The drizzle schema declares these tables too, so the push above leaves
+        # empty shells. Dropping them gives the migrations the clean state they
+        # meet in a real database, and it is what makes phase 1's transition seed
+        # possible: applied on top of the shells it fails with "no unique or
+        # exclusion constraint matching the ON CONFLICT specification".
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "
+            DROP TABLE IF EXISTS financial_events, visit_events, visit_waivers, visits,
+                                 visit_status_transitions, support_sessions, schema_migrations CASCADE;
+          "
+
+      - name: "Apply phase 1 (additive: tables, columns, triggers, rules)"
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f lib/db/migrations/20261205_visits_schema.sql
+
+      - name: "Apply phase 2 (the two integrity constraints)"
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f lib/db/migrations/20261211_visits_schema_constraints.sql
+
+      - name: Seed the demo clinic the fixtures sign in to
+        run: node tests/e2e/seed-postgres.mjs | psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f -
+
+      - name: Build the API server and its libraries
+        run: pnpm --filter @workspace/api-server run build
+
+      - name: Start the API against the job database
+        run: |
+          nohup node artifacts/api-server/dist/index.mjs > api.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/healthz || true)
+            if [ "$code" = "200" ]; then
+              echo "API healthy after ${attempt}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "API did not become healthy; last log lines:"
+          tail -40 api.log
+          exit 1
+
+      - name: Build the frontend and serve it
+        run: |
+          PORT=5000 BASE_PATH=/ pnpm --filter @workspace/clinic-squad run build
+          # PORT is 8080 for the API above, so the preview server is pinned to 5000
+          # explicitly; vite preview proxies /api to localhost:8080 by default.
+          PORT=5000 BASE_PATH=/ nohup pnpm --filter @workspace/clinic-squad run serve > web.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5000/ || true)
+            if [ "$code" = "200" ]; then
+              echo "frontend serving after ${attempt}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "frontend did not start; last log lines:"
+          tail -40 web.log
+          exit 1
+
+      - name: Run the payment-state spec
+        run: pnpm exec playwright test tests/e2e/checkout-payment-state.spec.ts --reporter=list
+
+      - name: Show the API log on failure
+        if: failure()
+        run: tail -80 api.log || true
+
+      - name: Upload Playwright artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: payment-state-postgres-report
+          path: |
+            playwright-report/
+            test-results/
+            api.log
+            web.log
+          if-no-files-found: ignore
+          retention-days: 14
