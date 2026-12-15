@@ -2115,6 +2115,8 @@ components:
           format: date
         time:
           type: string
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+          description: Appointment time on a 24-hour clock, HH:MM.
         type:
           type: string
         notes:
@@ -2122,7 +2124,9 @@ components:
           nullable: true
         fee:
           type: number
+          minimum: 0
           nullable: true
+          description: Fee in the clinic currency. Never negative.
       required: [patientId, date, time, type]
 
     UpdateAppointmentBody:
@@ -2136,6 +2140,8 @@ components:
           format: date
         time:
           type: string
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+          description: Appointment time on a 24-hour clock, HH:MM.
         notes:
           type: string
           nullable: true
@@ -2250,6 +2256,8 @@ components:
           type: string
         amount:
           type: number
+          exclusiveMinimum: 0
+          description: Amount in the clinic currency. Must be greater than zero.
         description:
           type: string
         date:

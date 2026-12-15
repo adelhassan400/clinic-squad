@@ -44,7 +44,9 @@ function fail(res: any, error: unknown) {
 }
 
 const PaymentBody = z.object({
-  amount: z.number(),
+  // A recorded payment is money in: it must be a positive amount. Waiving a
+  // visit is a separate action, so zero and negatives are never valid here.
+  amount: z.number().positive(),
   method: z.string().max(40).optional(),
   reference: z.string().max(120).nullish(),
 });
