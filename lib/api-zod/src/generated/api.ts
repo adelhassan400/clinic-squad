@@ -794,10 +794,10 @@ export const CreateAppointmentParams = zod.object({
 export const CreateAppointmentBody = zod.object({
   patientId: zod.string(),
   date: zod.coerce.date(),
-  time: zod.string(),
+  time: zod.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/),
   type: zod.string(),
   notes: zod.string().nullish(),
-  fee: zod.number().nullish(),
+  fee: zod.number().min(0).nullish(),
 });
 
 /**
@@ -813,9 +813,9 @@ export const UpdateAppointmentBody = zod.object({
     .enum(["scheduled", "checked_in", "completed", "cancelled", "no_show"])
     .optional(),
   date: zod.coerce.date().optional(),
-  time: zod.string().optional(),
+  time: zod.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/).optional(),
   notes: zod.string().nullish(),
-  fee: zod.number().nullish(),
+  fee: zod.number().min(0).nullish(),
 });
 
 export const UpdateAppointmentResponse = zod.object({
@@ -978,7 +978,7 @@ export const CreateFinanceRecordParams = zod.object({
 export const CreateFinanceRecordBody = zod.object({
   type: zod.enum(["income", "expense"]),
   category: zod.string(),
-  amount: zod.number(),
+  amount: zod.number().gt(0),
   description: zod.string(),
   date: zod.coerce.date(),
 });
