@@ -1084,19 +1084,31 @@ export class PatientService {
       );
   }
 
+  /**
+   * Hand out the next patient code for a clinic, atomically (audit A2).
+   *
+   * Reading the highest code and adding one is only safe if no other
+   * registration can read the same value in between. The per-clinic advisory
+   * lock is held until the surrounding transaction ends, so concurrent
+   * registrations in one clinic queue up and each gets its own number. Every
+   * caller must pass the transaction it will insert in, or the lock is
+   * released before the insert and the guarantee is gone.
+   *
+   * The number is the highest numeric PT-<n> suffix, not the highest string:
+   * after PT-9999 a text comparison would keep returning PT-9999.
+   */
   private static async nextPatientCode(clinicId: string, tx: any = db) {
-    const [lastPatient] = await tx
-      .select({ code: patientsTable.code })
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${clinicId}))`);
+
+    const [row] = await tx
+      .select({
+        next: sql<number>`coalesce(max(substring(${patientsTable.code} from 'PT-([0-9]+)')::int), 0) + 1`,
+      })
       .from(patientsTable)
-      .where(eq(patientsTable.clinicId, clinicId))
-      .orderBy(sql`${patientsTable.code} DESC`)
-      .limit(1);
+      .where(eq(patientsTable.clinicId, clinicId));
 
-    if (!lastPatient?.code) return "PT-0001";
-
-    const match = lastPatient.code.match(/PT-(\d+)/);
-    const num = match ? parseInt(match[1]) : 0;
-    return `PT-${(num + 1).toString().padStart(4, "0")}`;
+    const num = Number(row?.next ?? 1);
+    return `PT-${num.toString().padStart(4, "0")}`;
   }
 
   private static serialize(p: Patient) {
