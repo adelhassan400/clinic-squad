@@ -95,6 +95,7 @@ export const LoginUserResponse = zod.object({
       "pending_approval",
       "active",
       "blocked",
+      "deactivated",
       "deleted",
     ]),
     subscriptionStatus: zod.enum(["trial", "basic", "premium", "expired"]),
@@ -293,6 +294,7 @@ export const GetClinicResponse = zod.object({
     "pending_approval",
     "active",
     "blocked",
+    "deactivated",
     "deleted",
   ]),
   subscriptionStatus: zod.enum(["trial", "basic", "premium", "expired"]),
@@ -332,6 +334,7 @@ export const UpdateClinicResponse = zod.object({
     "pending_approval",
     "active",
     "blocked",
+    "deactivated",
     "deleted",
   ]),
   subscriptionStatus: zod.enum(["trial", "basic", "premium", "expired"]),
@@ -380,7 +383,11 @@ export const CreateSubscriptionBody = zod.object({
   amount: zod
     .string()
     .optional()
-    .describe("Amount paid in the configured currency"),
+    .describe("Deprecated and ignored; the server calculates the amount."),
+  promoCode: zod
+    .string()
+    .optional()
+    .describe("Optional promo code validated and priced by the server."),
   paymentProof: zod
     .string()
     .describe("Base64-encoded JPG, PNG, or WebP receipt image data URL"),
@@ -425,6 +432,9 @@ export const ListPatientsResponse = zod.object({
       visitType: zod
         .enum(["New Consultation", "Follow-up", "Re-exam", "Emergency"])
         .nullish(),
+      whatsappOptInAt: zod.coerce.date().nullish(),
+      whatsappOptOutAt: zod.coerce.date().nullish(),
+      preferredLanguage: zod.enum(["ar", "en"]).optional(),
       status: zod.enum(["registered", "waiting", "in-progress", "completed"]),
       paymentStatus: zod
         .enum(["paid", "unpaid", "free", "price_not_configured"])
@@ -466,6 +476,16 @@ export const CreatePatientBody = zod
     bloodType: zod.string().nullish(),
     allergies: zod.string().nullish(),
     notes: zod.string().nullish(),
+    visitType: zod
+      .enum(["New Consultation", "Follow-up", "Re-exam", "Emergency"])
+      .optional(),
+    whatsappConsent: zod
+      .boolean()
+      .optional()
+      .describe(
+        "True records consent for appointment WhatsApp messages; false records opt-out.",
+      ),
+    preferredLanguage: zod.enum(["ar", "en"]).optional(),
   })
   .describe(
     "Creates a master patient record. The patient is NOT placed on the waiting list — placing on the waiting list requires a separate check-in via PATCH (status set to waiting, plus a visitType).",
@@ -495,6 +515,9 @@ export const GetPatientResponse = zod.object({
   visitType: zod
     .enum(["New Consultation", "Follow-up", "Re-exam", "Emergency"])
     .nullish(),
+  whatsappOptInAt: zod.coerce.date().nullish(),
+  whatsappOptOutAt: zod.coerce.date().nullish(),
+  preferredLanguage: zod.enum(["ar", "en"]).optional(),
   status: zod.enum(["registered", "waiting", "in-progress", "completed"]),
   paymentStatus: zod
     .enum(["paid", "unpaid", "free", "price_not_configured"])
@@ -532,6 +555,16 @@ export const UpdatePatientBody = zod
     bloodType: zod.string().nullish(),
     allergies: zod.string().nullish(),
     notes: zod.string().nullish(),
+    visitType: zod
+      .enum(["New Consultation", "Follow-up", "Re-exam", "Emergency"])
+      .optional(),
+    whatsappConsent: zod
+      .boolean()
+      .optional()
+      .describe(
+        "True records consent for appointment WhatsApp messages; false records opt-out.",
+      ),
+    preferredLanguage: zod.enum(["ar", "en"]).optional(),
   })
   .describe(
     "Creates a master patient record. The patient is NOT placed on the waiting list — placing on the waiting list requires a separate check-in via PATCH (status set to waiting, plus a visitType).",
@@ -553,6 +586,9 @@ export const UpdatePatientResponse = zod.object({
   visitType: zod
     .enum(["New Consultation", "Follow-up", "Re-exam", "Emergency"])
     .nullish(),
+  whatsappOptInAt: zod.coerce.date().nullish(),
+  whatsappOptOutAt: zod.coerce.date().nullish(),
+  preferredLanguage: zod.enum(["ar", "en"]).optional(),
   status: zod.enum(["registered", "waiting", "in-progress", "completed"]),
   paymentStatus: zod
     .enum(["paid", "unpaid", "free", "price_not_configured"])
@@ -621,6 +657,8 @@ export const PatchPatientBody = zod
     diagnosis: zod.string().nullish(),
     clinicalNotes: zod.string().nullish(),
     chronicConditions: zod.string().nullish(),
+    whatsappConsent: zod.boolean().optional(),
+    preferredLanguage: zod.enum(["ar", "en"]).optional(),
   })
   .describe("Partial update — any subset of mutable patient fields.");
 
@@ -640,6 +678,9 @@ export const PatchPatientResponse = zod.object({
   visitType: zod
     .enum(["New Consultation", "Follow-up", "Re-exam", "Emergency"])
     .nullish(),
+  whatsappOptInAt: zod.coerce.date().nullish(),
+  whatsappOptOutAt: zod.coerce.date().nullish(),
+  preferredLanguage: zod.enum(["ar", "en"]).optional(),
   status: zod.enum(["registered", "waiting", "in-progress", "completed"]),
   paymentStatus: zod
     .enum(["paid", "unpaid", "free", "price_not_configured"])
@@ -1203,6 +1244,7 @@ export const AdminListClinicsResponseItem = zod.object({
     "pending_approval",
     "active",
     "blocked",
+    "deactivated",
     "deleted",
   ]),
   subscriptionStatus: zod.enum(["trial", "basic", "premium", "expired"]),
@@ -1250,6 +1292,7 @@ export const AdminActivateClinicResponse = zod.object({
     "pending_approval",
     "active",
     "blocked",
+    "deactivated",
     "deleted",
   ]),
   subscriptionStatus: zod.enum(["trial", "basic", "premium", "expired"]),
@@ -1277,6 +1320,7 @@ export const AdminBlockClinicResponse = zod.object({
     "pending_approval",
     "active",
     "blocked",
+    "deactivated",
     "deleted",
   ]),
   subscriptionStatus: zod.enum(["trial", "basic", "premium", "expired"]),
@@ -1299,7 +1343,14 @@ export const ListTeamMembersResponse = zod.object({
       id: zod.string(),
       email: zod.string(),
       name: zod.string(),
-      role: zod.enum(["admin", "secretary", "nurse"]),
+      role: zod.enum([
+        "admin",
+        "doctor",
+        "secretary",
+        "nurse",
+        "assistant",
+        "manager",
+      ]),
       isOwner: zod.boolean(),
       isBlocked: zod.boolean(),
       createdAt: zod.coerce.date(),
@@ -1420,6 +1471,7 @@ export const AcceptInvitationResponse = zod.object({
       "pending_approval",
       "active",
       "blocked",
+      "deactivated",
       "deleted",
     ]),
     subscriptionStatus: zod.enum(["trial", "basic", "premium", "expired"]),

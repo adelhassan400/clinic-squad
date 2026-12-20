@@ -10,12 +10,14 @@ import {
   useUpdateAppointment,
   useDeleteAppointment,
   useListPatients,
+  useListTeamMembers,
+  customFetch,
   usePatchPatient,
   getListAppointmentsQueryKey,
   getListPatientsQueryKey,
   getGetPatientQueryKey,
 } from "@workspace/api-client-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -87,6 +89,9 @@ const apptSchema = z.object({
   time: z.string().min(1, "Time required"),
   type: z.string().min(1, "Type required"),
   fee: z.coerce.number().optional(),
+  doctorId: z.string().optional(),
+  serviceId: z.string().optional(),
+  durationMinutes: z.coerce.number().int().min(5).max(480).optional(),
   notes: z.string().optional(),
 });
 type ApptForm = z.infer<typeof apptSchema>;
@@ -660,6 +665,11 @@ export default function AppointmentsPage() {
       },
     },
   );
+  const team = useListTeamMembers(clinicId, { query: { enabled: !!clinicId, queryKey: ["appointment-team", clinicId] } });
+  const doctors = (team.data?.members ?? []).filter((member) => ["doctor", "admin"].includes(member.role as string));
+  const recoverySettings = useQuery<{ enabled: boolean }>({ queryKey: ["appointment-recovery-settings", clinicId], queryFn: () => customFetch(`/api/clinics/${clinicId}/appointment-recovery/settings`), enabled: !!clinicId });
+  const recoveryEnabled = recoverySettings.data?.enabled === true;
+  const services = useQuery<{ data: Array<{ id: string; name: string; durationMinutes: number; defaultFee: number | null; active: boolean }> }>({ queryKey: ["appointment-recovery-services", clinicId], queryFn: () => customFetch(`/api/clinics/${clinicId}/appointment-recovery/services`), enabled: !!clinicId && recoveryEnabled });
   const patientPhones = new Map(
     (patients?.data ?? []).map((patient) => [patient.id, patient.phone]),
   );
@@ -675,13 +685,17 @@ export default function AppointmentsPage() {
       date: currentDate,
       time: "10:00",
       type: "New Consultation",
+      doctorId: "",
+      serviceId: "",
+      durationMinutes: 30,
       notes: "",
     },
   });
 
   const onSubmit = (values: ApptForm) => {
+    const patient = patients?.data.find((item) => item.id === values.patientId) as any;
     createMutation.mutate(
-      { clinicId, data: values },
+      { clinicId, data: { ...values, doctorId: values.doctorId || patient?.assignedDoctorId || undefined, serviceId: values.serviceId || undefined } as any },
       {
         onSuccess: () => {
           toast({ title: t("appt.toast.created") });
@@ -984,6 +998,32 @@ export default function AppointmentsPage() {
                   )}
                 />
               </div>
+              {recoveryEnabled && (
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <Label>{t("recovery.doctor")}</Label>
+                    <select className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm" {...form.register("doctorId")}>
+                      <option value="">{t("recovery.anyDoctor")}</option>
+                      {doctors.map((doctor) => <option key={doctor.id} value={doctor.id}>{doctor.name || doctor.email}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <Label>{t("recovery.service")}</Label>
+                    <select className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.watch("serviceId") ?? ""} onChange={(event) => { const service = services.data?.data.find((item) => item.id === event.target.value); form.setValue("serviceId", event.target.value); if (service) { form.setValue("durationMinutes", service.durationMinutes); if (service.defaultFee != null) form.setValue("fee", service.defaultFee); } }}>
+                      <option value="">{t("recovery.anyService")}</option>
+                      {(services.data?.data ?? []).filter((service) => service.active).map((service) => <option key={service.id} value={service.id}>{service.name}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <Label>{t("recovery.duration")}</Label>
+                    <Input {...form.register("durationMinutes")} type="number" min={5} max={480} className="mt-1" />
+                  </div>
+                  <div>
+                    <Label>{t("recovery.defaultFee")}</Label>
+                    <Input {...form.register("fee")} type="number" min={0} className="mt-1" />
+                  </div>
+                </div>
+              )}
               <div>
                 <Label>{t("appt.notes")}</Label>
                 <Input

@@ -131,7 +131,7 @@ export default function SubscriptionPage() {
         planType: plan,
         billingPeriod,
         durationMonths: effectiveDurationMonths.toString(),
-        amount: finalAmount.toString(),
+        promoCode: promoCode.trim().toUpperCase() || undefined,
         transactionReference: transactionRef.trim() || undefined,
         paymentProof,
       } as any

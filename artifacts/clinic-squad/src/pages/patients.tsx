@@ -88,6 +88,7 @@ const patientSchema = z.object({
   queueImmediately: z.boolean(),
   cashCollected: z.boolean(),
   paymentStatus: z.enum(["free", "unpaid"]),
+  whatsappConsent: z.boolean(),
 });
 type PatientForm = z.infer<typeof patientSchema>;
 
@@ -232,6 +233,7 @@ export default function PatientsPage() {
       queueImmediately: true,
       cashCollected: true,
       paymentStatus: "free",
+      whatsappConsent: false,
     },
   });
 
@@ -329,6 +331,7 @@ export default function PatientsPage() {
             allergies: values.allergies || null,
             notes: values.notes || null,
             visitType: values.visitType,
+            whatsappConsent: values.whatsappConsent,
           },
         });
         toast({ title: t("patients.toast.savedForLater") });
@@ -343,6 +346,7 @@ export default function PatientsPage() {
         queueImmediately: true,
         cashCollected: true,
         paymentStatus: "free",
+        whatsappConsent: false,
       });
     } catch (error: any) {
       toast({
@@ -913,6 +917,14 @@ export default function PatientsPage() {
                       {form.formState.errors.age.message}
                     </p>
                   )}
+                </div>
+                <div className="col-span-2 rounded-lg border border-border p-3">
+                  <Controller control={form.control} name="whatsappConsent" render={({ field }) => (
+                    <div className="flex items-start gap-3">
+                      <Checkbox id="whatsapp-consent" checked={field.value} onCheckedChange={(checked) => field.onChange(checked === true)} />
+                      <div><Label htmlFor="whatsapp-consent" className="cursor-pointer">{t("recovery.whatsappConsent")}</Label><p className="text-xs text-muted-foreground">{t("recovery.whatsappConsentHint")}</p></div>
+                    </div>
+                  )} />
                 </div>
                 {form.watch("queueImmediately") && (
                   <div>

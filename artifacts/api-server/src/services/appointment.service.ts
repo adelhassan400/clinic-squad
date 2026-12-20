@@ -1,5 +1,5 @@
 import { eq, and, sql, count } from "drizzle-orm";
-import { db, appointmentsTable, patientsTable, Appointment } from "@workspace/db";
+import { db, appointmentsTable, patientsTable, usersTable, clinicServicesTable, Appointment } from "@workspace/db";
 import { randomUUID } from "crypto";
 import { AppointmentRecoveryService } from "./appointment-recovery.service.js";
 
@@ -8,6 +8,19 @@ export interface AppointmentFilters {
   status?: string;
   page?: number;
   limit?: number;
+}
+
+async function validateDoctorAndService(tx: any, clinicId: string, doctorId?: string | null, serviceId?: string | null) {
+  if (doctorId) {
+    const [doctor] = await tx.select({ id: usersTable.id }).from(usersTable).where(and(eq(usersTable.id, doctorId), eq(usersTable.clinicId, clinicId))).limit(1);
+    if (!doctor) throw new Error("Doctor not found");
+  }
+  if (serviceId) {
+    const [service] = await tx.select({ id: clinicServicesTable.id, durationMinutes: clinicServicesTable.durationMinutes, defaultFee: clinicServicesTable.defaultFee }).from(clinicServicesTable).where(and(eq(clinicServicesTable.id, serviceId), eq(clinicServicesTable.clinicId, clinicId), eq(clinicServicesTable.active, true))).limit(1);
+    if (!service) throw new Error("Service not found");
+    return service;
+  }
+  return null;
 }
 
 export class AppointmentService {
@@ -73,6 +86,7 @@ export class AppointmentService {
         .limit(1);
 
       if (!patient) throw new Error("Patient not found");
+      const service = await validateDoctorAndService(tx, clinicId, data.doctorId ?? patient.assignedDoctorId, data.serviceId);
 
       const id = randomUUID();
       const dateStr = data.date instanceof Date ? data.date.toISOString().split('T')[0] : data.date;
@@ -86,11 +100,11 @@ export class AppointmentService {
         time: data.time,
         type: data.type,
         notes: data.notes ?? null,
-        fee: data.fee?.toString() ?? null,
+        fee: data.fee?.toString() ?? service?.defaultFee ?? null,
         status: "scheduled",
         doctorId: data.doctorId ?? patient.assignedDoctorId ?? null,
         serviceId: data.serviceId ?? null,
-        durationMinutes: data.durationMinutes ?? null,
+        durationMinutes: data.durationMinutes ?? service?.durationMinutes ?? null,
         bookingSource: data.bookingSource ?? "manual",
       });
 
@@ -129,6 +143,7 @@ export class AppointmentService {
         .where(and(eq(appointmentsTable.id, appointmentId), eq(appointmentsTable.clinicId, clinicId)))
         .limit(1);
       if (!before) throw new Error("Appointment not found");
+      await validateDoctorAndService(tx, clinicId, updates.doctorId, updates.serviceId);
       const dbUpdates: Record<string, any> = {};
       if (updates.status !== undefined) dbUpdates.status = updates.status;
       if (updates.date !== undefined) {

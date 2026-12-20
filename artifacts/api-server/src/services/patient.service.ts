@@ -69,6 +69,12 @@ export interface PatientFilters {
   limit?: number;
 }
 
+function whatsappConsentFields(value: unknown) {
+  if (value === true) return { whatsappOptInAt: new Date(), whatsappOptOutAt: null };
+  if (value === false) return { whatsappOptInAt: null, whatsappOptOutAt: new Date() };
+  return {};
+}
+
 export class PatientService {
   static async listPatients(clinicId: string, filters: PatientFilters) {
     const { search, status, page = 1, limit = 20 } = filters;
@@ -137,11 +143,13 @@ export class PatientService {
       const id = randomUUID();
       const code = await this.nextPatientCode(clinicId, tx);
 
+      const { whatsappConsent, ...patientData } = data;
       await tx.insert(patientsTable).values({
         id,
         clinicId,
         code,
-        ...data,
+        ...patientData,
+        ...whatsappConsentFields(whatsappConsent),
         // Keep the initial visit type on the patient record so the table and check-in share one value.
         visitType: data.visitType || "New Consultation",
         status: data.status || "registered",
@@ -213,8 +221,17 @@ export class PatientService {
             bloodType: data.bloodType ?? null,
             allergies: data.allergies ?? null,
             notes: data.notes ?? null,
+            preferredLanguage: data.preferredLanguage ?? "ar",
+            ...whatsappConsentFields(data.whatsappConsent),
           })
           .returning();
+      }
+      if (data.whatsappConsent !== undefined || data.preferredLanguage !== undefined) {
+        [patient] = await tx.update(patientsTable).set({
+          ...whatsappConsentFields(data.whatsappConsent),
+          ...(data.preferredLanguage ? { preferredLanguage: data.preferredLanguage } : {}),
+          updatedAt: new Date(),
+        }).where(and(eq(patientsTable.id, patient.id), eq(patientsTable.clinicId, clinicId))).returning();
       }
       let appointment: any;
       if (data.appointmentId) {
@@ -811,6 +828,8 @@ export class PatientService {
         dbUpdates[field] = updates[field] ?? null;
       }
     }
+    Object.assign(dbUpdates, whatsappConsentFields(updates.whatsappConsent));
+    if (updates.preferredLanguage !== undefined) dbUpdates.preferredLanguage = updates.preferredLanguage;
 
     if (updates.status === "waiting" && updates.paymentStatus === undefined) {
       dbUpdates.paymentStatus = currentPatient.paymentStatus ?? "unpaid";
@@ -1115,6 +1134,8 @@ export class PatientService {
     return {
       ...p,
       checkedInAt: p.checkedInAt?.toISOString() ?? null,
+      whatsappOptInAt: p.whatsappOptInAt?.toISOString() ?? null,
+      whatsappOptOutAt: p.whatsappOptOutAt?.toISOString() ?? null,
       createdAt: p.createdAt.toISOString(),
       updatedAt: p.updatedAt.toISOString(),
     };

@@ -1,10 +1,11 @@
 import { Router } from "express";
 import { eq } from "drizzle-orm";
-import { db, clinicsTable, usersTable, subscriptionsTable, patientsTable, appointmentsTable, financesTable, systemSettingsTable } from "@workspace/db";
+import { db, clinicsTable, usersTable, subscriptionsTable, patientsTable, appointmentsTable, financesTable, systemSettingsTable, promoCodesTable } from "@workspace/db";
 import { UpdateClinicBody } from "@workspace/api-zod";
 import { randomUUID } from "crypto";
 import { requireAuth, requireRole, requireActiveClinic, requireFinanceAccess } from "../middlewares/auth.js";
 import { dashboardForRole } from "../lib/access-policy.js";
+import { calculateSubscriptionPrice } from "../lib/subscription-pricing.js";
 import type { Request, Response, NextFunction } from "express";
 
 const router = Router();
@@ -126,26 +127,38 @@ router.post("/:clinicId/subscription", async (req, res) => {
   const body = req.body as any;
   const planType = body.planType;
   const billingPeriod = body.billingPeriod === "annual" ? "annual" : "monthly";
-  // Annual billing is always a 12-month commitment, regardless of client input.
-  const durationMonths = billingPeriod === "annual" ? 12 : parseInt(body.durationMonths) || 1;
-  // When the client sends no amount, price it from Platform Settings (same source as the landing page).
-  let amount: number;
-  if (body.amount !== undefined) {
-    amount = parseFloat(body.amount);
-  } else {
-    const priceRow = (await db.select().from(systemSettingsTable).where(eq(systemSettingsTable.id, "global")).limit(1))[0];
-    const monthly = Number.parseFloat(planType === "basic" ? (priceRow?.basicMonthlyPrice ?? "400") : (priceRow?.premiumMonthlyPrice ?? "700"));
-    amount = (Number.isFinite(monthly) ? monthly : planType === "basic" ? 400 : 700) * durationMonths;
-  }
-  const paymentProof = typeof body.paymentProof === "string" ? body.paymentProof : null;
-  const transactionReference = typeof body.transactionReference === "string" ? body.transactionReference.trim() : null;
-
   if (!planType || !["basic", "premium"].includes(planType)) {
     return res.status(400).json({ error: "A valid subscription plan is required" });
   }
-  if (!Number.isFinite(durationMonths) || durationMonths < 1 || durationMonths > 120) {
-    return res.status(400).json({ error: "Duration must be between 1 and 120 months" });
+  // The server is the only pricing authority: ignore any client-sent amount.
+  // Annual billing is 12 months of access priced at 10 monthly payments.
+  const priceRow = (await db.select().from(systemSettingsTable).where(eq(systemSettingsTable.id, "global")).limit(1))[0];
+  const promoCode = typeof body.promoCode === "string" ? body.promoCode.trim().toUpperCase() : "";
+  let promoDiscountPercent = 0;
+  if (promoCode) {
+    const promo = (await db.select().from(promoCodesTable).where(eq(promoCodesTable.code, promoCode)).limit(1))[0];
+    if (!promo || !promo.active || (promo.expiresAt && promo.expiresAt <= new Date())) {
+      return res.status(400).json({ error: "Promo code is not valid" });
+    }
+    promoDiscountPercent = promo.discountPercent;
   }
+  let priced;
+  try {
+    priced = calculateSubscriptionPrice({
+      planType,
+      billingPeriod,
+      durationMonths: parseInt(body.durationMonths) || 1,
+      basicMonthlyPrice: priceRow?.basicMonthlyPrice,
+      premiumMonthlyPrice: priceRow?.premiumMonthlyPrice,
+      promoDiscountPercent,
+    });
+  } catch (error: any) {
+    return res.status(400).json({ error: error.message });
+  }
+  const { durationMonths, amount } = priced;
+  const paymentProof = typeof body.paymentProof === "string" ? body.paymentProof : null;
+  const transactionReference = typeof body.transactionReference === "string" ? body.transactionReference.trim() : null;
+
   if (paymentProof) {
     const imageDataUrl = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
     if (!imageDataUrl.test(paymentProof)) {

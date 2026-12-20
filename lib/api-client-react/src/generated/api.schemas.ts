@@ -13,6 +13,8 @@ export type InvitationRole =
   (typeof InvitationRole)[keyof typeof InvitationRole];
 
 export const InvitationRole = {
+  doctor: "doctor",
+  assistant: "assistant",
   secretary: "secretary",
   nurse: "nurse",
 } as const;
@@ -74,6 +76,8 @@ export type InvitationPublicRole =
   (typeof InvitationPublicRole)[keyof typeof InvitationPublicRole];
 
 export const InvitationPublicRole = {
+  doctor: "doctor",
+  assistant: "assistant",
   secretary: "secretary",
   nurse: "nurse",
 } as const;
@@ -128,8 +132,11 @@ export type TeamMemberRole =
 
 export const TeamMemberRole = {
   admin: "admin",
+  doctor: "doctor",
   secretary: "secretary",
   nurse: "nurse",
+  assistant: "assistant",
+  manager: "manager",
 } as const;
 
 export interface TeamMember {
@@ -201,6 +208,7 @@ export const ClinicStatus = {
   pending_approval: "pending_approval",
   active: "active",
   blocked: "blocked",
+  deactivated: "deactivated",
   deleted: "deleted",
 } as const;
 
@@ -472,8 +480,10 @@ export interface CreateSubscriptionBody {
   billingPeriod?: CreateSubscriptionBodyBillingPeriod;
   /** Requested access duration in months */
   durationMonths?: string;
-  /** Amount paid in the configured currency */
+  /** Deprecated and ignored; the server calculates the amount. */
   amount?: string;
+  /** Optional promo code validated and priced by the server. */
+  promoCode?: string;
   /** Base64-encoded JPG, PNG, or WebP receipt image data URL */
   paymentProof: string;
   /** Bank or wallet transaction reference */
@@ -491,6 +501,14 @@ export const PatientVisitType = {
   "Follow-up": "Follow-up",
   "Re-exam": "Re-exam",
   Emergency: "Emergency",
+} as const;
+
+export type PatientPreferredLanguage =
+  (typeof PatientPreferredLanguage)[keyof typeof PatientPreferredLanguage];
+
+export const PatientPreferredLanguage = {
+  ar: "ar",
+  en: "en",
 } as const;
 
 export type PatientStatus = (typeof PatientStatus)[keyof typeof PatientStatus];
@@ -526,6 +544,9 @@ export interface Patient {
   allergies?: string | null;
   notes?: string | null;
   visitType?: PatientVisitType;
+  whatsappOptInAt?: string | null;
+  whatsappOptOutAt?: string | null;
+  preferredLanguage?: PatientPreferredLanguage;
   status: PatientStatus;
   paymentStatus?: PatientPaymentStatus;
   /** Decimal string; NULL when no price is configured (never an invented zero). */
@@ -536,6 +557,24 @@ export interface Patient {
   chronicConditions?: string | null;
   createdAt: string;
 }
+
+export type CreatePatientBodyVisitType =
+  (typeof CreatePatientBodyVisitType)[keyof typeof CreatePatientBodyVisitType];
+
+export const CreatePatientBodyVisitType = {
+  New_Consultation: "New Consultation",
+  "Follow-up": "Follow-up",
+  "Re-exam": "Re-exam",
+  Emergency: "Emergency",
+} as const;
+
+export type CreatePatientBodyPreferredLanguage =
+  (typeof CreatePatientBodyPreferredLanguage)[keyof typeof CreatePatientBodyPreferredLanguage];
+
+export const CreatePatientBodyPreferredLanguage = {
+  ar: "ar",
+  en: "en",
+} as const;
 
 /**
  * Creates a master patient record. The patient is NOT placed on the waiting list — placing on the waiting list requires a separate check-in via PATCH (status set to waiting, plus a visitType).
@@ -552,6 +591,10 @@ export interface CreatePatientBody {
   bloodType?: string | null;
   allergies?: string | null;
   notes?: string | null;
+  visitType?: CreatePatientBodyVisitType;
+  /** True records consent for appointment WhatsApp messages; false records opt-out. */
+  whatsappConsent?: boolean;
+  preferredLanguage?: CreatePatientBodyPreferredLanguage;
 }
 
 export type UpdatePatientBodyVisitType =
@@ -586,6 +629,14 @@ export const UpdatePatientBodyPaymentMethod = {
   other: "other",
 } as const;
 
+export type UpdatePatientBodyPreferredLanguage =
+  (typeof UpdatePatientBodyPreferredLanguage)[keyof typeof UpdatePatientBodyPreferredLanguage];
+
+export const UpdatePatientBodyPreferredLanguage = {
+  ar: "ar",
+  en: "en",
+} as const;
+
 /**
  * Partial update — any subset of mutable patient fields.
  */
@@ -614,6 +665,8 @@ export interface UpdatePatientBody {
   diagnosis?: string | null;
   clinicalNotes?: string | null;
   chronicConditions?: string | null;
+  whatsappConsent?: boolean;
+  preferredLanguage?: UpdatePatientBodyPreferredLanguage;
 }
 
 export interface PatientList {

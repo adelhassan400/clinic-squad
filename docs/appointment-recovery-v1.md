@@ -1,6 +1,6 @@
 # Appointment Recovery V1 — local implementation slice
 
-Status: implemented locally on `feature/appointment-recovery-v1`; not deployed.
+Status: merged and deployed with the module disabled by default; Meta test-number onboarding is still pending, so live WhatsApp delivery is not proven end to end.
 
 ## What exists
 
@@ -29,8 +29,13 @@ Status: implemented locally on `feature/appointment-recovery-v1`; not deployed.
 - Metrics for confirmations, patient cancellations, no-response, no-show,
   offers, filled slots, recovered appointments, estimated recovered value, and
   queued/sent/failed messages.
-- Minimal settings section and one cancellation-waitlist page. The nav item is
-  shown only when the module is enabled and the role may operate it.
+- Settings include timing, one owner metrics card, and simple clinic-service
+  management. Provider and sender ID are platform-managed and hidden from
+  clinic users. The cancellation-waitlist page captures doctor, service,
+  date range, preferred time, and same-day acceptance, and shows follow-up
+  tasks in plain language. The nav item is shown only when the module is
+  enabled and the role may operate it.
+- Patient creation records WhatsApp appointment-message consent or opt-out.
 
 ## Roles
 
@@ -41,8 +46,9 @@ Status: implemented locally on `feature/appointment-recovery-v1`; not deployed.
 
 ## What is deliberately not live
 
-- No Meta account, dedicated clinic number, access token, approved templates,
-  payment method, or patient consent campaign has been configured.
+- The Clinic Squad Meta app exists, but test-number onboarding, approved
+  templates, production number/payment, and live end-to-end delivery remain
+  pending.
 - No cron has been scheduled in production. The internal endpoint exists, but
   Vercel/external scheduling still needs deployment approval and a secret.
 - No pricing/message allowance enforcement yet.
@@ -62,7 +68,7 @@ Deployment secrets/configuration (never commit real values):
 - `WHATSAPP_MONTHLY_MESSAGE_LIMIT` (optional; defaults to `1500` sent
   messages per clinic per month as a cost guard)
 
-Per clinic:
+Per clinic (platform/superadmin-managed only; hidden from clinic settings):
 
 - `whatsappProvider=meta`
 - `whatsappSenderId=<Meta phone-number ID for the dedicated clinic number>`

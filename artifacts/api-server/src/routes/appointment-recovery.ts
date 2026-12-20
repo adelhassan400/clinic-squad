@@ -79,7 +79,12 @@ appointmentRecoveryRouter.use(requireClinicAccess);
 // only owner/admin/manager can change them.
 appointmentRecoveryRouter.get("/settings", requireOperatorRole, async (req: any, res) => {
   try {
-    return res.json(await AppointmentRecoveryService.getSettings(req.params.clinicId));
+    const settings: any = await AppointmentRecoveryService.getSettings(req.params.clinicId);
+    if (req.authUser?.role !== "superadmin") {
+      delete settings.whatsappProvider;
+      delete settings.whatsappSenderId;
+    }
+    return res.json(settings);
   } catch (error) {
     return errorResponse(res, error);
   }
@@ -90,12 +95,20 @@ appointmentRecoveryRouter.put("/settings", requireSettingsRole, async (req: any,
   if (!parsed.success) return res.status(400).json({ error: "Invalid input", details: parsed.error.issues });
   try {
     const current = await AppointmentRecoveryService.getSettings(req.params.clinicId);
-    return res.json(
-      await AppointmentRecoveryService.updateSettings(req.params.clinicId, {
-        ...current,
-        ...parsed.data,
-      }),
-    );
+    const patch: any = { ...parsed.data };
+    if (req.authUser?.role !== "superadmin") {
+      delete patch.whatsappProvider;
+      delete patch.whatsappSenderId;
+    }
+    const updated: any = await AppointmentRecoveryService.updateSettings(req.params.clinicId, {
+      ...current,
+      ...patch,
+    });
+    if (req.authUser?.role !== "superadmin") {
+      delete updated.whatsappProvider;
+      delete updated.whatsappSenderId;
+    }
+    return res.json(updated);
   } catch (error) {
     return errorResponse(res, error);
   }

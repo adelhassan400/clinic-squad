@@ -1383,7 +1383,7 @@ components:
           type: string
         role:
           type: string
-          enum: [admin, secretary, nurse]
+          enum: [admin, doctor, secretary, nurse, assistant, manager]
         isOwner:
           type: boolean
         isBlocked:
@@ -1749,7 +1749,7 @@ components:
           type: string
         status:
           type: string
-          enum: [pending, pending_approval, active, blocked, deleted]
+          enum: [pending, pending_approval, active, blocked, deactivated, deleted]
         subscriptionStatus:
           type: string
           enum: [trial, basic, premium, expired]
@@ -1825,7 +1825,10 @@ components:
           description: Requested access duration in months
         amount:
           type: string
-          description: Amount paid in the configured currency
+          description: Deprecated and ignored; the server calculates the amount.
+        promoCode:
+          type: string
+          description: Optional promo code validated and priced by the server.
         paymentProof:
           type: string
           description: Base64-encoded JPG, PNG, or WebP receipt image data URL
@@ -1878,6 +1881,17 @@ components:
           type: string
           enum: [New Consultation, Follow-up, Re-exam, Emergency]
           nullable: true
+        whatsappOptInAt:
+          type: string
+          format: date-time
+          nullable: true
+        whatsappOptOutAt:
+          type: string
+          format: date-time
+          nullable: true
+        preferredLanguage:
+          type: string
+          enum: [ar, en]
         status:
           type: string
           enum: [registered, waiting, in-progress, completed]
@@ -1930,6 +1944,15 @@ components:
         notes:
           type: string
           nullable: true
+        visitType:
+          type: string
+          enum: [New Consultation, Follow-up, Re-exam, Emergency]
+        whatsappConsent:
+          type: boolean
+          description: True records consent for appointment WhatsApp messages; false records opt-out.
+        preferredLanguage:
+          type: string
+          enum: [ar, en]
       required: [name, phone, age]
 
     UpdatePatientBody:
@@ -1984,6 +2007,11 @@ components:
         chronicConditions:
           type: string
           nullable: true
+        whatsappConsent:
+          type: boolean
+        preferredLanguage:
+          type: string
+          enum: [ar, en]
 
     PatientList:
       type: object
