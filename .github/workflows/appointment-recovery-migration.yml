@@ -1,0 +1,37 @@
+name: Apply Appointment Recovery Migration
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-database-migration
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: Apply appointment recovery migration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      PG_VERSION: '17'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Check required secret
+        run: test -n "$DATABASE_URL" || { echo "DATABASE_URL secret is not set" >&2; exit 1; }
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt update
+          yes '' | sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh
+          sudo apt install -y postgresql-client-${PG_VERSION}
+      - name: Apply additive migration
+        run: psql "$DATABASE_URL" --single-transaction -v ON_ERROR_STOP=1 -f lib/db/migrations/20261220_appointment_recovery_v1.sql
+      - name: Verify migration
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('clinic_services','appointment_recovery_settings','cancellation_waitlist_entries','appointment_slot_offers','whatsapp_messages','appointment_recovery_tasks');" | grep -qx '6'
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND ((table_name='appointments' AND column_name IN ('doctor_id','service_id','duration_minutes','confirmation_status','booking_source')) OR (table_name='patients' AND column_name IN ('whatsapp_opt_in_at','whatsapp_opt_out_at','preferred_language')));" | grep -qx '8'
+          echo "Appointment recovery migration verified."
