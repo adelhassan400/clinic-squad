@@ -39,7 +39,20 @@ export class DisabledWhatsappProvider implements WhatsappProvider {
   }
 }
 
-type FetchLike = typeof fetch;
+interface FetchResponseLike {
+  ok: boolean;
+  status: number;
+  json(): Promise<unknown>;
+}
+
+type FetchLike = (
+  input: string,
+  init: {
+    method: string;
+    headers: Record<string, string>;
+    body: string;
+  },
+) => Promise<FetchResponseLike>;
 
 export interface MetaWhatsappConfig {
   accessToken?: string;
@@ -89,7 +102,7 @@ export class MetaWhatsappProvider implements WhatsappProvider {
     this.accessToken = config.accessToken ?? process.env.WHATSAPP_ACCESS_TOKEN;
     this.graphApiVersion =
       config.graphApiVersion ?? process.env.WHATSAPP_GRAPH_API_VERSION ?? "v22.0";
-    this.fetchFn = config.fetchFn ?? fetch;
+    this.fetchFn = config.fetchFn ?? (fetch as unknown as FetchLike);
   }
 
   async sendTemplate(message: WhatsappTemplateMessage): Promise<WhatsappSendResult> {
