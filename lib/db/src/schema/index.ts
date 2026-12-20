@@ -16,3 +16,4 @@ export * from "./admin-tools.js";
 export * from "./visits.js";
 export * from "./financial-events.js";
 export * from "./support-sessions.js";
+export * from "./appointment-recovery.js";

@@ -31,6 +31,9 @@ export const patientsTable = pgTable("patients", {
   diagnosis: text("diagnosis"),
   clinicalNotes: text("clinical_notes"),
   chronicConditions: text("chronic_conditions"),
+  whatsappOptInAt: timestamp("whatsapp_opt_in_at", { withTimezone: true }),
+  whatsappOptOutAt: timestamp("whatsapp_opt_out_at", { withTimezone: true }),
+  preferredLanguage: text("preferred_language").notNull().default("ar"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });

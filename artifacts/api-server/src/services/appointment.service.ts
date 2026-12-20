@@ -1,6 +1,7 @@
 import { eq, and, sql, count } from "drizzle-orm";
 import { db, appointmentsTable, patientsTable, Appointment } from "@workspace/db";
 import { randomUUID } from "crypto";
+import { AppointmentRecoveryService } from "./appointment-recovery.service.js";
 
 export interface AppointmentFilters {
   date?: string;
@@ -58,8 +59,12 @@ export class AppointmentService {
     type: string;
     notes?: string | null;
     fee?: number | null;
+    doctorId?: string | null;
+    serviceId?: string | null;
+    durationMinutes?: number | null;
+    bookingSource?: string;
   }) {
-    return await db.transaction(async (tx: any) => {
+    const created = await db.transaction(async (tx: any) => {
       // Get patient details within transaction
       const [patient] = await tx
         .select()
@@ -83,6 +88,10 @@ export class AppointmentService {
         notes: data.notes ?? null,
         fee: data.fee?.toString() ?? null,
         status: "scheduled",
+        doctorId: data.doctorId ?? patient.assignedDoctorId ?? null,
+        serviceId: data.serviceId ?? null,
+        durationMinutes: data.durationMinutes ?? null,
+        bookingSource: data.bookingSource ?? "manual",
       });
 
       const [newAppt] = await tx
@@ -91,8 +100,15 @@ export class AppointmentService {
         .where(eq(appointmentsTable.id, id))
         .limit(1);
 
-      return this.serialize(newAppt, patient.visitType ?? null);
+      return { appointment: newAppt, patientVisitType: patient.visitType ?? null };
     });
+    await AppointmentRecoveryService.scheduleForAppointment(created.appointment);
+    const [refreshed] = await db
+      .select()
+      .from(appointmentsTable)
+      .where(eq(appointmentsTable.id, created.appointment.id))
+      .limit(1);
+    return this.serialize(refreshed ?? created.appointment, created.patientVisitType);
   }
 
   static async updateAppointment(clinicId: string, appointmentId: string, updates: Partial<{
@@ -101,8 +117,18 @@ export class AppointmentService {
     time: string;
     notes: string | null;
     fee: number | null;
+    doctorId: string | null;
+    serviceId: string | null;
+    durationMinutes: number | null;
+    cancellationReason: string | null;
   }>) {
-    return await db.transaction(async (tx: any) => {
+    const result = await db.transaction(async (tx: any) => {
+      const [before] = await tx
+        .select()
+        .from(appointmentsTable)
+        .where(and(eq(appointmentsTable.id, appointmentId), eq(appointmentsTable.clinicId, clinicId)))
+        .limit(1);
+      if (!before) throw new Error("Appointment not found");
       const dbUpdates: Record<string, any> = {};
       if (updates.status !== undefined) dbUpdates.status = updates.status;
       if (updates.date !== undefined) {
@@ -111,6 +137,18 @@ export class AppointmentService {
       if (updates.time !== undefined) dbUpdates.time = updates.time;
       if (updates.notes !== undefined) dbUpdates.notes = updates.notes;
       if (updates.fee !== undefined) dbUpdates.fee = updates.fee?.toString() ?? null;
+      if (updates.doctorId !== undefined) dbUpdates.doctorId = updates.doctorId;
+      if (updates.serviceId !== undefined) dbUpdates.serviceId = updates.serviceId;
+      if (updates.durationMinutes !== undefined) dbUpdates.durationMinutes = updates.durationMinutes;
+      if (updates.cancellationReason !== undefined) dbUpdates.cancellationReason = updates.cancellationReason;
+      if (updates.status === "cancelled" && before.status !== "cancelled") {
+        dbUpdates.cancelledAt = new Date();
+        dbUpdates.cancellationReason = updates.cancellationReason ?? "clinic_cancelled";
+      }
+      if (updates.status && updates.status !== "cancelled" && before.status === "cancelled") {
+        dbUpdates.cancelledAt = null;
+        dbUpdates.cancellationReason = null;
+      }
 
       await tx
         .update(appointmentsTable)
@@ -131,11 +169,26 @@ export class AppointmentService {
         .where(eq(patientsTable.id, appt.patientId))
         .limit(1);
 
-      return this.serialize(appt, patient?.visitType ?? null);
+      return { before, appointment: appt, patientVisitType: patient?.visitType ?? null };
     });
+
+    if (result.appointment.status === "cancelled" && result.before.status !== "cancelled") {
+      await AppointmentRecoveryService.handleAppointmentCancelled(result.appointment);
+    } else if (result.appointment.status === "scheduled") {
+      await AppointmentRecoveryService.scheduleForAppointment(result.appointment);
+    } else {
+      await AppointmentRecoveryService.cancelTasksForAppointment(clinicId, appointmentId);
+    }
+    const [refreshed] = await db
+      .select()
+      .from(appointmentsTable)
+      .where(eq(appointmentsTable.id, appointmentId))
+      .limit(1);
+    return this.serialize(refreshed ?? result.appointment, result.patientVisitType);
   }
 
   static async deleteAppointment(clinicId: string, appointmentId: string) {
+    await AppointmentRecoveryService.cancelTasksForAppointment(clinicId, appointmentId);
     await db
       .delete(appointmentsTable)
       .where(and(eq(appointmentsTable.id, appointmentId), eq(appointmentsTable.clinicId, clinicId)));
@@ -154,6 +207,16 @@ export class AppointmentService {
       type: a.type,
       notes: a.notes,
       fee: a.fee ? parseFloat(a.fee) : null,
+      doctorId: a.doctorId,
+      serviceId: a.serviceId,
+      durationMinutes: a.durationMinutes,
+      confirmationStatus: a.confirmationStatus,
+      confirmationSentAt: a.confirmationSentAt?.toISOString() ?? null,
+      confirmationRespondedAt: a.confirmationRespondedAt?.toISOString() ?? null,
+      bookingSource: a.bookingSource,
+      recoveredFromAppointmentId: a.recoveredFromAppointmentId,
+      cancelledAt: a.cancelledAt?.toISOString() ?? null,
+      cancellationReason: a.cancellationReason,
       createdAt: a.createdAt.toISOString(),
     };
   }
