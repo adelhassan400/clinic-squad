@@ -11,7 +11,7 @@ router.use(requireClinicAccess);
 // Fields that decide when the visit happens and what it costs. Once money has
 // been recorded for the appointment's visit, none of them may be rewritten:
 // that would change the meaning of a ledger row that was already collected.
-const SCHEDULE_FIELDS = ["date", "time", "fee"] as const;
+const SCHEDULE_FIELDS = ["date", "time", "fee", "doctorId", "serviceId", "durationMinutes"] as const;
 
 function isOwnerLevel(role: string | null | undefined, founder: boolean): boolean {
   return founder || role === "admin" || role === "superadmin";
@@ -86,7 +86,15 @@ router.post("/", async (req: any, res) => {
   }
 
   try {
-    const appointment = await AppointmentService.createAppointment(clinicId, parsed.data as any);
+    const recoveryFields = {
+      doctorId: typeof req.body?.doctorId === "string" ? req.body.doctorId : null,
+      serviceId: typeof req.body?.serviceId === "string" ? req.body.serviceId : null,
+      durationMinutes:
+        Number.isInteger(req.body?.durationMinutes) && req.body.durationMinutes >= 5 && req.body.durationMinutes <= 480
+          ? req.body.durationMinutes
+          : null,
+    };
+    const appointment = await AppointmentService.createAppointment(clinicId, { ...(parsed.data as any), ...recoveryFields });
     return res.status(201).json(appointment);
   } catch (error: any) {
     if (error.message === "Patient not found") {
@@ -116,7 +124,7 @@ router.put("/:appointmentId", async (req: any, res) => {
       return res.status(404).json({ error: "Appointment not found" });
     }
 
-    const touchesSchedule = SCHEDULE_FIELDS.some((field) => parsed.data[field] !== undefined);
+    const touchesSchedule = SCHEDULE_FIELDS.some((field) => (parsed.data as any)[field] !== undefined || req.body?.[field] !== undefined);
 
     // A paid visit is closed to schedule and fee edits for every role. The
     // money that was collected belongs to the visit as it stands; changing the
@@ -140,7 +148,20 @@ router.put("/:appointmentId", async (req: any, res) => {
       }
     }
 
-    const appointment = await AppointmentService.updateAppointment(clinicId, appointmentId, parsed.data as any);
+    const recoveryUpdates: Record<string, any> = {};
+    for (const field of ["doctorId", "serviceId", "cancellationReason"]) {
+      if (req.body?.[field] !== undefined) recoveryUpdates[field] = req.body[field];
+    }
+    if (req.body?.durationMinutes !== undefined) {
+      if (!Number.isInteger(req.body.durationMinutes) || req.body.durationMinutes < 5 || req.body.durationMinutes > 480) {
+        return res.status(400).json({ error: "Invalid durationMinutes" });
+      }
+      recoveryUpdates.durationMinutes = req.body.durationMinutes;
+    }
+    const appointment = await AppointmentService.updateAppointment(clinicId, appointmentId, {
+      ...(parsed.data as any),
+      ...recoveryUpdates,
+    });
     return res.json(appointment);
   } catch (error: any) {
     if (error.message === "Appointment not found") {

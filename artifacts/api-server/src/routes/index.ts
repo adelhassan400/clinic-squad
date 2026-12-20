@@ -15,6 +15,11 @@ import invitationsRouter from "./invitations.js";
 import adminToolsRouter from "./admin-tools.js";
 import supportRouter from "./support.js";
 import visitsRouter from "./visits.js";
+import {
+  appointmentRecoveryRouter,
+  appointmentRecoverySchedulerRouter,
+  whatsappWebhookRouter,
+} from "./appointment-recovery.js";
 
 const router: IRouter = Router();
 
@@ -28,6 +33,9 @@ router.use("/clinics", clinicsRouter);
 router.use("/clinics/:clinicId/patients/:patientId/lab-results", labResultsRouter);
 router.use("/clinics/:clinicId/patients", patientsRouter);
 router.use("/clinics/:clinicId/appointments", appointmentsRouter);
+router.use("/clinics/:clinicId/appointment-recovery", appointmentRecoveryRouter);
+router.use("/webhooks/whatsapp", whatsappWebhookRouter);
+router.use("/internal/appointment-recovery", appointmentRecoverySchedulerRouter);
 router.use("/clinics/:clinicId/finances", financesRouter);
 router.use("/clinics/:clinicId/cash-transactions", cashTransactionsRouter);
 router.use("/clinics/:clinicId/prescriptions", prescriptionsRouter);

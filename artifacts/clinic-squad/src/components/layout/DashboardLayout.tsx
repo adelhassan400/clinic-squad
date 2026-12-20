@@ -12,7 +12,7 @@ import {
   LayoutDashboard, Users, Calendar, TrendingUp,
   Settings, LogOut, Menu, X, Sun, Moon,
   AlertTriangle, Crown, ChevronRight, Shield, BarChart2, Pill,
-  Stethoscope, Receipt, Megaphone, Building2, History, FolderOpen, ChevronDown
+  Stethoscope, Receipt, Megaphone, Building2, History, FolderOpen, ChevronDown, CalendarClock
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -187,6 +187,23 @@ export function DashboardLayout({ children }: Props) {
     staleTime: 60_000,
   });
   const latestBroadcast = broadcastsQ.data?.[0];
+  const canOperateRecovery =
+    user?.role === "admin" ||
+    user?.role === "manager" ||
+    user?.role === "secretary" ||
+    (!!user && clinic?.ownerId === user.id);
+  const recoverySettingsQ = useQuery<{ enabled: boolean }>({
+    queryKey: ["appointment-recovery-settings", clinic?.id],
+    queryFn: () => customFetch(`/api/clinics/${clinic?.id}/appointment-recovery/settings`),
+    enabled: !!clinic?.id && canOperateRecovery && !isSuperAdmin,
+    staleTime: 60_000,
+  });
+  const recoveryNav = recoverySettingsQ.data?.enabled
+    ? [{ href: "/cancellation-waitlist", labelKey: "sidebar.cancellationWaitlist", icon: CalendarClock }]
+    : [];
+  const visibleNavItems: NavItem[] = recoveryNav.length
+    ? [...navItems.slice(0, -1), ...recoveryNav, navItems[navItems.length - 1]]
+    : navItems;
 
   return (
     <div className="flex h-screen bg-background overflow-hidden">
@@ -252,7 +269,7 @@ export function DashboardLayout({ children }: Props) {
 
         {/* Nav */}
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {navItems.map((item) => {
+          {visibleNavItems.map((item) => {
             if ("group" in item) {
               const GIcon = item.icon;
               const childActive = item.children.some((c) => location.startsWith(c.href));

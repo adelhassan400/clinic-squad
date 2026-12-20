@@ -17,6 +17,7 @@ import {
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -599,6 +600,28 @@ function DayCalendar({
   );
 }
 
+function ConfirmationBadge({ status }: { status?: string }) {
+  const { t } = useLang();
+  if (!status || status === "not_sent") return null;
+  const label =
+    status === "confirmed"
+      ? t("recovery.confirmed")
+      : status === "queued"
+        ? t("recovery.queued")
+        : status === "sent"
+          ? t("recovery.sent")
+          : status === "reschedule_requested"
+            ? t("recovery.reschedule")
+            : status === "cancelled_by_patient"
+              ? t("recovery.cancelledByPatient")
+              : status === "no_response"
+                ? t("recovery.noResponse")
+                : status === "opted_out"
+                  ? t("recovery.optedOut")
+                  : status;
+  return <Badge variant="outline" className="ms-2 text-[11px]">{label}</Badge>;
+}
+
 export default function AppointmentsPage() {
   const { clinic } = useAuth();
   const { t, lang } = useLang();
@@ -854,7 +877,10 @@ export default function AppointmentsPage() {
                         <span>
                           <VisitTypeBadge type={appt.type} />
                         </span>
-                        <StatusBadge status={appt.status} />
+                        <span className="flex items-center">
+                          <StatusBadge status={appt.status} />
+                          <ConfirmationBadge status={(appt as any).confirmationStatus} />
+                        </span>
                         <div className="flex items-center justify-end gap-1">
                           <Button
                             variant="ghost"

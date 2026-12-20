@@ -27,6 +27,7 @@ import { cn } from "@/lib/utils";
 import { formatDate, getTrialDaysLeft } from "@/lib/utils";
 import { useUpdateProfile, useChangePassword, useListAuthEvents, getListAuthEventsQueryKey, useUpdateClinic } from "@workspace/api-client-react";
 import { VisitPricesSection } from "@/components/VisitPricesSection";
+import { AppointmentRecoverySettings } from "@/components/AppointmentRecoverySettings";
 import { useToast } from "@/hooks/use-toast";
 import { useForm } from "react-hook-form";
 import { lzResolver } from "@/lib/error-i18n";
@@ -301,6 +302,9 @@ export default function SettingsPage() {
 
             {/* Visit prices - owner-level; server-side versioned list */}
             {isAdminOrOwner && clinic?.id && <VisitPricesSection clinicId={clinic.id} />}
+            {(isAdminOrOwner || user?.role === "manager") && clinic?.id && (
+              <AppointmentRecoverySettings clinicId={clinic.id} />
+            )}
 
             {/* Password */}
             <div className="rounded-xl border border-border bg-card p-6">
