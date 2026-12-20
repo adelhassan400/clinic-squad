@@ -192,13 +192,17 @@ export function DashboardLayout({ children }: Props) {
     user?.role === "manager" ||
     user?.role === "secretary" ||
     (!!user && clinic?.ownerId === user.id);
-  const recoverySettingsQ = useQuery<{ enabled: boolean }>({
+  const hasRecoveryEntitlement =
+    clinic?.subscriptionStatus === "premium" ||
+    (clinic?.subscriptionStatus === "trial" &&
+      (!clinic.trialEndDate || new Date(clinic.trialEndDate) > new Date()));
+  const recoverySettingsQ = useQuery<{ enabled: boolean; entitled?: boolean }>({
     queryKey: ["appointment-recovery-settings", clinic?.id],
     queryFn: () => customFetch(`/api/clinics/${clinic?.id}/appointment-recovery/settings`),
-    enabled: !!clinic?.id && canOperateRecovery && !isSuperAdmin,
+    enabled: !!clinic?.id && canOperateRecovery && hasRecoveryEntitlement && !isSuperAdmin,
     staleTime: 60_000,
   });
-  const recoveryNav = recoverySettingsQ.data?.enabled
+  const recoveryNav = hasRecoveryEntitlement && recoverySettingsQ.data?.enabled && recoverySettingsQ.data?.entitled !== false
     ? [{ href: "/cancellation-waitlist", labelKey: "sidebar.cancellationWaitlist", icon: CalendarClock }]
     : [];
   const visibleNavItems: NavItem[] = recoveryNav.length

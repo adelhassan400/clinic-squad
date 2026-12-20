@@ -18,5 +18,11 @@ test("promo discount is applied and rounded by the server", () => {
 
 test("invalid duration and configured price fall back safely", () => {
   assert.throws(() => calculateSubscriptionPrice({ planType: "basic", billingPeriod: "monthly", durationMonths: 121 }), /between 1 and 120/);
-  assert.equal(calculateSubscriptionPrice({ planType: "premium", billingPeriod: "monthly", premiumMonthlyPrice: "bad" }).amount, 700);
+  assert.equal(calculateSubscriptionPrice({ planType: "premium", billingPeriod: "monthly", premiumMonthlyPrice: "bad" }).amount, 1499);
+});
+
+test("default plan prices are Basic 400 and Premium 1499 EGP", () => {
+  assert.equal(calculateSubscriptionPrice({ planType: "basic", billingPeriod: "monthly" }).amount, 400);
+  assert.equal(calculateSubscriptionPrice({ planType: "premium", billingPeriod: "monthly" }).amount, 1499);
+  assert.equal(calculateSubscriptionPrice({ planType: "premium", billingPeriod: "annual" }).amount, 14990);
 });

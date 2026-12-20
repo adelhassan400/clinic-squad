@@ -61,7 +61,7 @@ router.get("/public-pricing", async (_req, res) => {
 
   return res.json({
     basicMonthlyPrice: settings?.basicMonthlyPrice ?? "400",
-    premiumMonthlyPrice: settings?.premiumMonthlyPrice ?? "700",
+    premiumMonthlyPrice: settings?.premiumMonthlyPrice ?? "1499",
     updatedAt: settings?.updatedAt?.toISOString() ?? null,
   });
 });
@@ -78,7 +78,7 @@ router.get("/messages", requireAuth, async (_req, res) => {
 
 router.get("/settings", requireAuth, async (_req, res) => {
   let settings = (await db.select().from(systemSettingsTable).where(eq(systemSettingsTable.id, "global")).limit(1))[0];
-  if (!settings) settings = (await db.insert(systemSettingsTable).values({ id: "global" }).returning())[0];
+  if (!settings) settings = (await db.insert(systemSettingsTable).values({ id: "global", basicMonthlyPrice: "400", premiumMonthlyPrice: "1499" }).returning())[0];
   return res.json({ ...settings, updatedAt: settings.updatedAt.toISOString() });
 });
 
@@ -100,8 +100,8 @@ router.put("/settings", async (req, res) => {
   const body = req.body ?? {};
   const current = (await db.select().from(systemSettingsTable).where(eq(systemSettingsTable.id, "global")).limit(1))[0];
   const values = {
-    basicMonthlyPrice: cleanText(body.basicMonthlyPrice, current?.basicMonthlyPrice ?? "200"),
-    premiumMonthlyPrice: cleanText(body.premiumMonthlyPrice, current?.premiumMonthlyPrice ?? "400"),
+    basicMonthlyPrice: cleanText(body.basicMonthlyPrice, current?.basicMonthlyPrice ?? "400"),
+    premiumMonthlyPrice: cleanText(body.premiumMonthlyPrice, current?.premiumMonthlyPrice ?? "1499"),
     vodafoneCashNumber: cleanText(body.vodafoneCashNumber, current?.vodafoneCashNumber ?? "01009360198"),
     instapayHandle: cleanText(body.instapayHandle, current?.instapayHandle ?? ""),
     whatsappNumber: normalizeWhatsapp(body.whatsappNumber, current?.whatsappNumber ?? "201009360198"),

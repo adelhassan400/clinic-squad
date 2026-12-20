@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
-import { CalendarCheck2, Loader2, Plus } from "lucide-react";
+import { CalendarCheck2, Crown, Loader2, Plus } from "lucide-react";
+import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,6 +12,10 @@ import { useToast } from "@/hooks/use-toast";
 type RecoverySettings = {
   clinicId: string;
   enabled: boolean;
+  entitled?: boolean;
+  subscriptionStatus?: string | null;
+  monthlyUtilityLimit?: number;
+  overagePriceEgp?: number;
   confirmationLeadHours: number;
   finalReminderLeadHours: number;
   offerHoldMinutes: number;
@@ -18,7 +23,7 @@ type RecoverySettings = {
   quietHoursEnd: string;
 };
 type ClinicService = { id: string; name: string; durationMinutes: number; defaultFee: number | null; active: boolean };
-type RecoveryMetrics = { confirmed: number; cancelledByPatient: number; filledSlots: number; noResponse: number; estimatedRecoveredValue: number; sentMessages: number };
+type RecoveryMetrics = { confirmed: number; cancelledByPatient: number; filledSlots: number; noResponse: number; estimatedRecoveredValue: number; sentMessages: number; monthlyUtilityUsed?: number; monthlyUtilityLimit?: number; overagePriceEgp?: number };
 
 export function AppointmentRecoverySettings({ clinicId }: { clinicId: string }) {
   const { t } = useLang();
@@ -32,12 +37,12 @@ export function AppointmentRecoverySettings({ clinicId }: { clinicId: string }) 
   const services = useQuery<{ data: ClinicService[] }>({
     queryKey: ["appointment-recovery-services", clinicId],
     queryFn: () => customFetch(`/api/clinics/${clinicId}/appointment-recovery/services`),
-    enabled: !!clinicId,
+    enabled: !!clinicId && query.data?.entitled === true,
   });
   const metrics = useQuery<RecoveryMetrics>({
     queryKey: ["appointment-recovery-metrics", clinicId],
     queryFn: () => customFetch(`/api/clinics/${clinicId}/appointment-recovery/metrics`),
-    enabled: !!clinicId,
+    enabled: !!clinicId && query.data?.entitled === true,
   });
   const [form, setForm] = useState<RecoverySettings | null>(null);
   const [serviceName, setServiceName] = useState("");
@@ -87,6 +92,18 @@ export function AppointmentRecoverySettings({ clinicId }: { clinicId: string }) 
 
   if (query.isError) return <div className="rounded-xl border border-border bg-card p-6"><h2 className="font-semibold">{t("recovery.title")}</h2><p className="mt-1 text-sm text-muted-foreground">{t("recovery.failed")}</p></div>;
   if (!form) return <div className="rounded-xl border border-border bg-card p-6"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>;
+  if (form.entitled === false) return (
+    <div className="rounded-xl border border-border bg-card p-6">
+      <div className="flex items-start gap-3">
+        <Crown className="mt-0.5 h-5 w-5 text-primary" />
+        <div>
+          <h2 className="font-semibold">{t("recovery.premiumRequiredTitle")}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{t("recovery.premiumRequiredDesc")}</p>
+          <Button asChild className="mt-4"><Link href="/subscription">{t("recovery.upgradePremium")}</Link></Button>
+        </div>
+      </div>
+    </div>
+  );
 
   const numberField = (label: string, key: "confirmationLeadHours" | "finalReminderLeadHours" | "offerHoldMinutes") => (
     <div><Label>{label}</Label><Input className="mt-1" type="number" min={0} value={form[key]} onChange={(e) => setForm({ ...form, [key]: Number(e.target.value) })} /></div>
@@ -98,6 +115,7 @@ export function AppointmentRecoverySettings({ clinicId }: { clinicId: string }) 
     [t("recovery.noResponseCount"), metrics.data.noResponse],
     [t("recovery.recoveredValue"), metrics.data.estimatedRecoveredValue],
     [t("recovery.messagesUsed"), metrics.data.sentMessages],
+    [t("recovery.monthlyUsage"), `${metrics.data.monthlyUtilityUsed ?? 0} / ${metrics.data.monthlyUtilityLimit ?? form.monthlyUtilityLimit ?? 1500}`],
   ] : [];
 
   return (
@@ -116,7 +134,8 @@ export function AppointmentRecoverySettings({ clinicId }: { clinicId: string }) 
           {numberField(t("recovery.finalLead"), "finalReminderLeadHours")}
           {numberField(t("recovery.offerHold"), "offerHoldMinutes")}
         </div>
-        <p className="mt-4 rounded-lg bg-muted/50 p-3 text-sm text-muted-foreground">{t("recovery.platformManaged")}</p>
+        <p className="mt-4 rounded-lg bg-muted/50 p-3 text-sm text-muted-foreground">{t("recovery.allowance")}</p>
+        <p className="mt-3 rounded-lg bg-muted/50 p-3 text-sm text-muted-foreground">{t("recovery.platformManaged")}</p>
         <div className="mt-4 flex justify-end"><Button onClick={() => save.mutate(form)} disabled={save.isPending}>{save.isPending && <Loader2 className="me-2 h-4 w-4 animate-spin" />}{t("recovery.save")}</Button></div>
       </div>
 
