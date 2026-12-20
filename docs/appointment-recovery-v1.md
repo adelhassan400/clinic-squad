@@ -135,7 +135,7 @@ Authorization: Bearer <WHATSAPP_SCHEDULER_SECRET>
 
 1. Apply the additive migration before deploying code that reads the new tables.
 2. Deploy with the module disabled.
-3. Configure services and enable one pilot clinic.
+3. Configure services and enable one Premium or active-trial pilot clinic.
 4. Create the dedicated clinic number in Meta, approve templates, configure
    deployment secrets, and set the clinic phone-number ID.
 5. Schedule the internal process-due endpoint every five minutes.
