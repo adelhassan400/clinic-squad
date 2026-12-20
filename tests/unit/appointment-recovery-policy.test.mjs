@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {
   canManageRecoverySettings,
   canOperateRecovery,
+  hasAppointmentRecoveryEntitlement,
+  RECOVERY_MONTHLY_UTILITY_LIMIT,
+  RECOVERY_OVERAGE_PRICE_EGP,
   normalizeRecoveryAction,
   rankWaitlistCandidates,
 } from "../../artifacts/api-server/src/lib/appointment-recovery-policy.ts";
@@ -23,6 +26,18 @@ test("secretary can operate recovery; nurse and assistant cannot", () => {
   assert.equal(canOperateRecovery("nurse"), false);
   assert.equal(canOperateRecovery("assistant"), false);
   assert.equal(canOperateRecovery("doctor"), false);
+});
+
+test("appointment recovery is Premium-only, with active trial access", () => {
+  const now = new Date("2026-12-20T12:00:00.000Z");
+  assert.equal(hasAppointmentRecoveryEntitlement("premium", null, now), true);
+  assert.equal(hasAppointmentRecoveryEntitlement("basic", null, now), false);
+  assert.equal(hasAppointmentRecoveryEntitlement("expired", null, now), false);
+  assert.equal(hasAppointmentRecoveryEntitlement("trial", "2026-12-27T12:00:00.000Z", now), true);
+  assert.equal(hasAppointmentRecoveryEntitlement("trial", "2026-12-19T12:00:00.000Z", now), false);
+  assert.equal(hasAppointmentRecoveryEntitlement("trial", null, now), true);
+  assert.equal(RECOVERY_MONTHLY_UTILITY_LIMIT, 1500);
+  assert.equal(RECOVERY_OVERAGE_PRICE_EGP, 0.75);
 });
 
 test("webhook actions normalize English and Arabic button values", () => {

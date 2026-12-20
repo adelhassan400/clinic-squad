@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { customFetch, useListPatients, useListTeamMembers } from "@workspace/api-client-react";
-import { CalendarClock, Loader2, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { CalendarClock, Crown, Loader2, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { Link } from "wouter";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { Badge } from "@/components/ui/badge";
@@ -45,6 +46,10 @@ export default function CancellationWaitlistPage() {
   const { toast } = useToast();
   const qc = useQueryClient();
   const clinicId = clinic?.id ?? "";
+  const hasRecoveryEntitlement =
+    clinic?.subscriptionStatus === "premium" ||
+    (clinic?.subscriptionStatus === "trial" &&
+      (!clinic.trialEndDate || new Date(clinic.trialEndDate) > new Date()));
   const [patientId, setPatientId] = useState("");
   const [durationMinutes, setDurationMinutes] = useState(30);
   const [priority, setPriority] = useState(0);
@@ -60,20 +65,20 @@ export default function CancellationWaitlistPage() {
   const patients = useListPatients(
     clinicId,
     { limit: 1000 },
-    { query: { enabled: !!clinicId, queryKey: ["recovery-patients", clinicId] } },
+    { query: { enabled: !!clinicId && hasRecoveryEntitlement, queryKey: ["recovery-patients", clinicId] } },
   );
-  const team = useListTeamMembers(clinicId, { query: { enabled: !!clinicId, queryKey: ["appointment-team", clinicId] } });
+  const team = useListTeamMembers(clinicId, { query: { enabled: !!clinicId && hasRecoveryEntitlement, queryKey: ["appointment-team", clinicId] } });
   const doctors = (team.data?.members ?? []).filter((member) => ["doctor", "admin"].includes(member.role as string));
-  const services = useQuery<{ data: Array<{ id: string; name: string; durationMinutes: number; active: boolean }> }>({ queryKey: ["appointment-recovery-services", clinicId], queryFn: () => customFetch(`/api/clinics/${clinicId}/appointment-recovery/services`), enabled: !!clinicId });
+  const services = useQuery<{ data: Array<{ id: string; name: string; durationMinutes: number; active: boolean }> }>({ queryKey: ["appointment-recovery-services", clinicId], queryFn: () => customFetch(`/api/clinics/${clinicId}/appointment-recovery/services`), enabled: !!clinicId && hasRecoveryEntitlement });
   const waitlist = useQuery<{ data: WaitlistEntry[] }>({
     queryKey: ["cancellation-waitlist", clinicId],
     queryFn: () => customFetch(`/api/clinics/${clinicId}/appointment-recovery/waitlist`),
-    enabled: !!clinicId,
+    enabled: !!clinicId && hasRecoveryEntitlement,
   });
   const tasks = useQuery<{ data: RecoveryTask[] }>({
     queryKey: ["appointment-recovery-tasks", clinicId],
     queryFn: () => customFetch(`/api/clinics/${clinicId}/appointment-recovery/tasks`),
-    enabled: !!clinicId,
+    enabled: !!clinicId && hasRecoveryEntitlement,
   });
 
   const invalidate = () => {
@@ -150,7 +155,18 @@ export default function CancellationWaitlistPage() {
             </div>
           </div>
 
-          {!canOperate ? (
+          {!hasRecoveryEntitlement ? (
+            <div className="rounded-xl border border-border bg-card p-6">
+              <div className="flex items-start gap-3">
+                <Crown className="mt-0.5 h-5 w-5 text-primary" />
+                <div>
+                  <h2 className="font-semibold">{t("recovery.premiumRequiredTitle")}</h2>
+                  <p className="mt-1 text-sm text-muted-foreground">{t("recovery.premiumRequiredDesc")}</p>
+                  <Button asChild className="mt-4"><Link href="/subscription">{t("recovery.upgradePremium")}</Link></Button>
+                </div>
+              </div>
+            </div>
+          ) : !canOperate ? (
             <div className="rounded-xl border border-border bg-card p-6 text-sm text-muted-foreground">
               {t("recovery.failed")}
             </div>

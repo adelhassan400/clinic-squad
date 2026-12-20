@@ -1,3 +1,6 @@
+export const BASIC_MONTHLY_PRICE_EGP = 400;
+export const PREMIUM_MONTHLY_PRICE_EGP = 1499;
+
 export interface SubscriptionPriceInput {
   planType: "basic" | "premium";
   billingPeriod: "monthly" | "annual";
@@ -8,7 +11,7 @@ export interface SubscriptionPriceInput {
 }
 
 export function calculateSubscriptionPrice(input: SubscriptionPriceInput) {
-  const fallback = input.planType === "basic" ? 400 : 700;
+  const fallback = input.planType === "basic" ? BASIC_MONTHLY_PRICE_EGP : PREMIUM_MONTHLY_PRICE_EGP;
   const configured = Number(input.planType === "basic" ? input.basicMonthlyPrice : input.premiumMonthlyPrice);
   const monthlyPrice = Number.isFinite(configured) && configured > 0 ? configured : fallback;
   const durationMonths = input.billingPeriod === "annual" ? 12 : Math.trunc(input.durationMonths ?? 1);

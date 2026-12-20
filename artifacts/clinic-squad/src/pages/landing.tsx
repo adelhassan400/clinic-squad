@@ -54,8 +54,8 @@ const planFeatures = {
     ar: ["حتى 500 مريض", "سجلات المرضى والوصفات الإلكترونية", "قائمة الانتظار وتسجيل الدخول والخروج", "جدولة المواعيد الأساسية", "تتبع مالي أساسي", "حسابات الموظفين (2)", "دعم قياسي"],
   },
   premium: {
-    en: ["Everything in Basic", "Insights & analytics", "Advanced reports", "Up to 10 staff accounts", "Priority support", "AI-ready modules (soon)"],
-    ar: ["كل مزايا الباقة الأساسية", "الرؤى والتحليلات", "تقارير متقدمة", "حتى 10 حسابات للموظفين", "دعم ذو أولوية", "وحدات الذكاء الاصطناعي (قريباً)"],
+    en: ["Everything in Basic", "Appointment Recovery + 1,500 Utility WhatsApp messages/month", "Insights & analytics", "Advanced reports", "Up to 10 staff accounts", "Priority support", "AI-ready modules (soon)"],
+    ar: ["كل مزايا الباقة الأساسية", "استرداد المواعيد + 1,500 رسالة Utility عبر WhatsApp شهريًا", "الرؤى والتحليلات", "تقارير متقدمة", "حتى 10 حسابات للموظفين", "دعم ذو أولوية", "وحدات الذكاء الاصطناعي (قريباً)"],
   },
 };
 

@@ -64,6 +64,19 @@ async function requireSettingsRole(req: any, res: any, next: any) {
   return next();
 }
 
+async function requireRecoveryEntitlement(req: any, res: any, next: any) {
+  if (req.authUser?.role === "superadmin") return next();
+  const entitlement = await AppointmentRecoveryService.entitlement(req.params.clinicId);
+  if (!entitlement.entitled) {
+    return res.status(403).json({
+      error: "Appointment Recovery is included in Premium. Upgrade to Premium to use it.",
+      code: "appointment_recovery_premium_required",
+      ...entitlement,
+    });
+  }
+  return next();
+}
+
 async function requireOperatorRole(req: any, res: any, next: any) {
   const founder = req.authUser ? await isClinicFounder(req.authUser) : false;
   if (!canOperateRecovery(req.authUser?.role, founder)) {
@@ -80,6 +93,12 @@ appointmentRecoveryRouter.use(requireClinicAccess);
 appointmentRecoveryRouter.get("/settings", requireOperatorRole, async (req: any, res) => {
   try {
     const settings: any = await AppointmentRecoveryService.getSettings(req.params.clinicId);
+    const entitlement = await AppointmentRecoveryService.entitlement(req.params.clinicId);
+    settings.entitled = req.authUser?.role === "superadmin" || entitlement.entitled;
+    settings.subscriptionStatus = entitlement.subscriptionStatus;
+    settings.monthlyUtilityLimit = entitlement.monthlyUtilityLimit;
+    settings.overagePriceEgp = entitlement.overagePriceEgp;
+    if (!settings.entitled) settings.enabled = false;
     if (req.authUser?.role !== "superadmin") {
       delete settings.whatsappProvider;
       delete settings.whatsappSenderId;
@@ -90,7 +109,7 @@ appointmentRecoveryRouter.get("/settings", requireOperatorRole, async (req: any,
   }
 });
 
-appointmentRecoveryRouter.put("/settings", requireSettingsRole, async (req: any, res) => {
+appointmentRecoveryRouter.put("/settings", requireSettingsRole, requireRecoveryEntitlement, async (req: any, res) => {
   const parsed = settingsSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input", details: parsed.error.issues });
   try {
@@ -104,6 +123,11 @@ appointmentRecoveryRouter.put("/settings", requireSettingsRole, async (req: any,
       ...current,
       ...patch,
     });
+    const entitlement = await AppointmentRecoveryService.entitlement(req.params.clinicId);
+    updated.entitled = req.authUser?.role === "superadmin" || entitlement.entitled;
+    updated.subscriptionStatus = entitlement.subscriptionStatus;
+    updated.monthlyUtilityLimit = entitlement.monthlyUtilityLimit;
+    updated.overagePriceEgp = entitlement.overagePriceEgp;
     if (req.authUser?.role !== "superadmin") {
       delete updated.whatsappProvider;
       delete updated.whatsappSenderId;
@@ -114,7 +138,7 @@ appointmentRecoveryRouter.put("/settings", requireSettingsRole, async (req: any,
   }
 });
 
-appointmentRecoveryRouter.get("/services", requireOperatorRole, async (req: any, res) => {
+appointmentRecoveryRouter.get("/services", requireOperatorRole, requireRecoveryEntitlement, async (req: any, res) => {
   try {
     return res.json({ data: await AppointmentRecoveryService.listServices(req.params.clinicId) });
   } catch (error) {
@@ -122,7 +146,7 @@ appointmentRecoveryRouter.get("/services", requireOperatorRole, async (req: any,
   }
 });
 
-appointmentRecoveryRouter.post("/services", requireSettingsRole, async (req: any, res) => {
+appointmentRecoveryRouter.post("/services", requireSettingsRole, requireRecoveryEntitlement, async (req: any, res) => {
   const parsed = serviceSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input", details: parsed.error.issues });
   try {
@@ -132,7 +156,7 @@ appointmentRecoveryRouter.post("/services", requireSettingsRole, async (req: any
   }
 });
 
-appointmentRecoveryRouter.put("/services/:serviceId", requireSettingsRole, async (req: any, res) => {
+appointmentRecoveryRouter.put("/services/:serviceId", requireSettingsRole, requireRecoveryEntitlement, async (req: any, res) => {
   const parsed = serviceSchema.partial().safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input", details: parsed.error.issues });
   try {
@@ -144,7 +168,7 @@ appointmentRecoveryRouter.put("/services/:serviceId", requireSettingsRole, async
   }
 });
 
-appointmentRecoveryRouter.get("/waitlist", requireOperatorRole, async (req: any, res) => {
+appointmentRecoveryRouter.get("/waitlist", requireOperatorRole, requireRecoveryEntitlement, async (req: any, res) => {
   try {
     return res.json({
       data: await AppointmentRecoveryService.listWaitlist(
@@ -157,7 +181,7 @@ appointmentRecoveryRouter.get("/waitlist", requireOperatorRole, async (req: any,
   }
 });
 
-appointmentRecoveryRouter.post("/waitlist", requireOperatorRole, async (req: any, res) => {
+appointmentRecoveryRouter.post("/waitlist", requireOperatorRole, requireRecoveryEntitlement, async (req: any, res) => {
   const parsed = waitlistSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input", details: parsed.error.issues });
   try {
@@ -169,7 +193,7 @@ appointmentRecoveryRouter.post("/waitlist", requireOperatorRole, async (req: any
   }
 });
 
-appointmentRecoveryRouter.put("/waitlist/:entryId", requireOperatorRole, async (req: any, res) => {
+appointmentRecoveryRouter.put("/waitlist/:entryId", requireOperatorRole, requireRecoveryEntitlement, async (req: any, res) => {
   const parsed = waitlistUpdateSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input", details: parsed.error.issues });
   try {
@@ -181,7 +205,7 @@ appointmentRecoveryRouter.put("/waitlist/:entryId", requireOperatorRole, async (
   }
 });
 
-appointmentRecoveryRouter.delete("/waitlist/:entryId", requireOperatorRole, async (req: any, res) => {
+appointmentRecoveryRouter.delete("/waitlist/:entryId", requireOperatorRole, requireRecoveryEntitlement, async (req: any, res) => {
   try {
     await AppointmentRecoveryService.deleteWaitlistEntry(req.params.clinicId, req.params.entryId);
     return res.status(204).send();
@@ -190,7 +214,7 @@ appointmentRecoveryRouter.delete("/waitlist/:entryId", requireOperatorRole, asyn
   }
 });
 
-appointmentRecoveryRouter.get("/tasks", requireOperatorRole, async (req: any, res) => {
+appointmentRecoveryRouter.get("/tasks", requireOperatorRole, requireRecoveryEntitlement, async (req: any, res) => {
   try {
     return res.json({
       data: await AppointmentRecoveryService.listTasks(
@@ -203,7 +227,7 @@ appointmentRecoveryRouter.get("/tasks", requireOperatorRole, async (req: any, re
   }
 });
 
-appointmentRecoveryRouter.post("/tasks/:taskId/complete", requireOperatorRole, async (req: any, res) => {
+appointmentRecoveryRouter.post("/tasks/:taskId/complete", requireOperatorRole, requireRecoveryEntitlement, async (req: any, res) => {
   try {
     return res.json(await AppointmentRecoveryService.updateTask(req.params.clinicId, req.params.taskId, "completed"));
   } catch (error) {
@@ -211,7 +235,7 @@ appointmentRecoveryRouter.post("/tasks/:taskId/complete", requireOperatorRole, a
   }
 });
 
-appointmentRecoveryRouter.post("/tasks/:taskId/cancel", requireOperatorRole, async (req: any, res) => {
+appointmentRecoveryRouter.post("/tasks/:taskId/cancel", requireOperatorRole, requireRecoveryEntitlement, async (req: any, res) => {
   try {
     return res.json(await AppointmentRecoveryService.updateTask(req.params.clinicId, req.params.taskId, "cancelled"));
   } catch (error) {
@@ -219,7 +243,7 @@ appointmentRecoveryRouter.post("/tasks/:taskId/cancel", requireOperatorRole, asy
   }
 });
 
-appointmentRecoveryRouter.post("/process-due", requireSettingsRole, async (req: any, res) => {
+appointmentRecoveryRouter.post("/process-due", requireSettingsRole, requireRecoveryEntitlement, async (req: any, res) => {
   try {
     return res.json(await AppointmentRecoveryService.processDueTasks(req.params.clinicId));
   } catch (error) {
@@ -227,7 +251,7 @@ appointmentRecoveryRouter.post("/process-due", requireSettingsRole, async (req: 
   }
 });
 
-appointmentRecoveryRouter.get("/metrics", requireOperatorRole, async (req: any, res) => {
+appointmentRecoveryRouter.get("/metrics", requireOperatorRole, requireRecoveryEntitlement, async (req: any, res) => {
   try {
     return res.json(
       await AppointmentRecoveryService.metrics(

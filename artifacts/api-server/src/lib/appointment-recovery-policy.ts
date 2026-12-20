@@ -1,6 +1,24 @@
 // Pure appointment-recovery rules. No database imports, so the role and
 // matching decisions can be unit tested without PostgreSQL.
 
+export const RECOVERY_MONTHLY_UTILITY_LIMIT = 1500;
+export const RECOVERY_OVERAGE_PRICE_EGP = 0.75;
+
+export function hasAppointmentRecoveryEntitlement(
+  subscriptionStatus: string | null | undefined,
+  trialEndDate?: Date | string | null,
+  now = new Date(),
+): boolean {
+  if (subscriptionStatus === "premium") return true;
+  if (subscriptionStatus !== "trial") return false;
+  // The existing trial grants Premium entitlements. A null end date is a
+  // legacy/active trial whose clock was not recorded; requireClinicAccess
+  // still blocks clinics awaiting activation.
+  if (!trialEndDate) return true;
+  const end = trialEndDate instanceof Date ? trialEndDate : new Date(trialEndDate);
+  return Number.isFinite(end.getTime()) && end > now;
+}
+
 export const RECOVERY_SETTINGS_ROLES = ["admin", "manager", "superadmin"];
 export const RECOVERY_OPERATOR_ROLES = ["admin", "manager", "secretary", "superadmin"];
 

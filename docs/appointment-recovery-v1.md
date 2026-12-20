@@ -37,6 +37,28 @@ Status: merged and deployed with the module disabled by default; Meta test-numbe
   enabled and the role may operate it.
 - Patient creation records WhatsApp appointment-message consent or opt-out.
 
+## Pricing and entitlement
+
+- Basic is EGP 400/month and does not include Appointment Recovery.
+- Premium is EGP 1,499/month and includes Appointment Recovery with up to
+  1,500 Utility WhatsApp messages per clinic per month.
+- The existing free trial grants Premium entitlements, so an active trial can
+  test Appointment Recovery. An expired trial cannot.
+- Basic/expired clinics see an upgrade message in Settings. The API returns
+  `403 appointment_recovery_premium_required` for recovery settings changes,
+  services, waitlist, tasks, metrics, and manual processing. Internal
+  scheduling, cancellation offers, due-task sending, and non-opt-out webhook
+  actions also stop if a clinic downgrades. Patient opt-out is still recorded.
+- Sending stops safely at 1,500 sent/delivered/read Utility messages in the
+  calendar month. The published overage price is EGP 0.75/message, but overage
+  billing/collection is not built yet, so messages are not sent beyond the
+  included limit.
+- Plan prices can be overridden by the stored global Platform Settings row.
+  Changing code defaults does not rewrite an existing production row or an
+  existing customer's subscription; a superadmin must update Platform
+  Settings to Basic 400 / Premium 1499 for the stored production price to
+  change.
+
 ## Roles
 
 - Settings/services: clinic founder, admin, manager, or superadmin.
@@ -51,7 +73,7 @@ Status: merged and deployed with the module disabled by default; Meta test-numbe
   pending.
 - No cron has been scheduled in production. The internal endpoint exists, but
   Vercel/external scheduling still needs deployment approval and a secret.
-- No pricing/message allowance enforcement yet.
+- Overage billing/collection beyond 1,500 Utility messages is not built yet; sending stops at the included limit.
 - Recall task type exists in the data model, but automatic recall generation
   is not enabled in this slice.
 
@@ -65,8 +87,6 @@ Deployment secrets/configuration (never commit real values):
 - `WHATSAPP_VERIFY_TOKEN`
 - `WHATSAPP_GRAPH_API_VERSION` (optional; defaults to `v22.0`)
 - `WHATSAPP_SCHEDULER_SECRET` or `CRON_SECRET`
-- `WHATSAPP_MONTHLY_MESSAGE_LIMIT` (optional; defaults to `1500` sent
-  messages per clinic per month as a cost guard)
 
 Per clinic (platform/superadmin-managed only; hidden from clinic settings):
 
@@ -115,7 +135,7 @@ Authorization: Bearer <WHATSAPP_SCHEDULER_SECRET>
 
 1. Apply the additive migration before deploying code that reads the new tables.
 2. Deploy with the module disabled.
-3. Configure services and enable one pilot clinic.
+3. Configure services and enable one Premium or active-trial pilot clinic.
 4. Create the dedicated clinic number in Meta, approve templates, configure
    deployment secrets, and set the clinic phone-number ID.
 5. Schedule the internal process-due endpoint every five minutes.

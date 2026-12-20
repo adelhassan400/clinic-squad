@@ -37,7 +37,7 @@ export default function SubscriptionExpiredPage() {
       id: "premium",
       name: t("pricing.premium.name"),
       price: showPrice(pricingQ.data?.premiumMonthlyPrice),
-      features: [t("planfeat.allBasic"), t("planfeat.insights"), t("planfeat.reports"), t("planfeat.staff10"), t("planfeat.prioritySupport")],
+      features: [t("planfeat.allBasic"), t("planfeat.recovery"), t("planfeat.insights"), t("planfeat.reports"), t("planfeat.staff10"), t("planfeat.prioritySupport")],
       highlighted: true,
     },
   ];

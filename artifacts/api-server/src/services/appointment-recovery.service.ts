@@ -20,6 +20,9 @@ import {
   confirmationDueAt,
   dateInTimeZone,
   decodeRecoveryButtonPayload,
+  hasAppointmentRecoveryEntitlement,
+  RECOVERY_MONTHLY_UTILITY_LIMIT,
+  RECOVERY_OVERAGE_PRICE_EGP,
   normalizeRecoveryAction,
   normalizeWhatsappPhone,
   rankWaitlistCandidates,
@@ -323,9 +326,33 @@ export class AppointmentRecoveryService {
         (sum: number, a: Appointment) => sum + (a.fee ? Number(a.fee) : 0),
         0,
       ),
+      monthlyUtilityLimit: RECOVERY_MONTHLY_UTILITY_LIMIT,
+      overagePriceEgp: RECOVERY_OVERAGE_PRICE_EGP,
+      monthlyUtilityUsed: messages.filter((m: any) =>
+        m.direction === "outbound" &&
+        ["sent", "delivered", "read"].includes(m.status) &&
+        new Date(m.createdAt) >= new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)),
+      ).length,
       queuedMessages: messages.filter((m: any) => m.status === "queued").length,
       sentMessages: messages.filter((m: any) => ["sent", "delivered", "read"].includes(m.status)).length,
       failedMessages: messages.filter((m: any) => m.status === "failed").length,
+    };
+  }
+
+  static async entitlement(clinicId: string) {
+    const [clinic] = await db
+      .select({
+        subscriptionStatus: clinicsTable.subscriptionStatus,
+        trialEndDate: clinicsTable.trialEndDate,
+      })
+      .from(clinicsTable)
+      .where(eq(clinicsTable.id, clinicId))
+      .limit(1);
+    return {
+      entitled: hasAppointmentRecoveryEntitlement(clinic?.subscriptionStatus, clinic?.trialEndDate),
+      subscriptionStatus: clinic?.subscriptionStatus ?? null,
+      monthlyUtilityLimit: RECOVERY_MONTHLY_UTILITY_LIMIT,
+      overagePriceEgp: RECOVERY_OVERAGE_PRICE_EGP,
     };
   }
 
@@ -341,6 +368,9 @@ export class AppointmentRecoveryService {
   static async scheduleForAppointment(appointment: Appointment) {
     const settings = await this.settingsRow(appointment.clinicId);
     if (!settings?.enabled || appointment.status !== "scheduled") return { scheduled: false };
+    if (!(await this.entitlement(appointment.clinicId)).entitled) {
+      return { scheduled: false, reason: "premium_required" };
+    }
     const [patient] = await db
       .select()
       .from(patientsTable)
@@ -453,6 +483,9 @@ export class AppointmentRecoveryService {
     await this.cancelTasksForAppointment(appointment.clinicId, appointment.id);
     const settings = await this.settingsRow(appointment.clinicId);
     if (!settings?.enabled) return { offered: false, reason: "disabled" };
+    if (!(await this.entitlement(appointment.clinicId)).entitled) {
+      return { offered: false, reason: "premium_required" };
+    }
 
     const [activeOffer] = await db
       .select()
@@ -714,6 +747,9 @@ export class AppointmentRecoveryService {
     await this.expireOffers(clinicId, now);
     const settings = await this.settingsRow(clinicId);
     if (!settings?.enabled) return { processed: 0, sent: 0, queued: 0, failed: 0, provider: "disabled" };
+    if (!(await this.entitlement(clinicId)).entitled) {
+      return { processed: 0, sent: 0, queued: 0, failed: 0, provider: "disabled", reason: "premium_required" };
+    }
     const tasks = await this.claimDueTasks(clinicId, limit, now);
     const provider = getWhatsappProvider(settings.whatsappProvider);
     let sent = 0;
@@ -770,7 +806,7 @@ export class AppointmentRecoveryService {
       const phone = normalizeWhatsappPhone(patient?.phone);
       const templateName = String((task.payload as any)?.templateName ?? task.type);
       let result: any;
-      const monthlyLimit = Number(process.env.WHATSAPP_MONTHLY_MESSAGE_LIMIT ?? 1500);
+      const monthlyLimit = RECOVERY_MONTHLY_UTILITY_LIMIT;
       const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
       const [usage] = await db
         .select({ value: count() })
@@ -1039,6 +1075,10 @@ export class AppointmentRecoveryService {
           );
       }
       return { duplicate: false, action };
+    }
+
+    if (!(await this.entitlement(input.clinicId)).entitled) {
+      return { duplicate: false, action, ignored: true, reason: "premium_required" };
     }
 
     if (input.slotOfferId && (action === "slot_accept" || action === "slot_decline")) {
