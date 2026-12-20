@@ -168,6 +168,11 @@ export class AppointmentRecoveryService {
       .where(and(eq(patientsTable.id, input.patientId), eq(patientsTable.clinicId, clinicId)))
       .limit(1);
     if (!patient) throw new Error("Patient not found");
+    if (input.earliestDate && input.latestDate && input.latestDate < input.earliestDate) throw new Error("Latest date must be after earliest date");
+    if (input.doctorId) {
+      const [doctor] = await db.select({ id: usersTable.id }).from(usersTable).where(and(eq(usersTable.id, input.doctorId), eq(usersTable.clinicId, clinicId))).limit(1);
+      if (!doctor) throw new Error("Doctor not found");
+    }
     if (input.serviceId) {
       const [service] = await db
         .select({ id: clinicServicesTable.id, durationMinutes: clinicServicesTable.durationMinutes })
@@ -201,6 +206,15 @@ export class AppointmentRecoveryService {
   }
 
   static async updateWaitlistEntry(clinicId: string, entryId: string, input: any) {
+    if (input.earliestDate && input.latestDate && input.latestDate < input.earliestDate) throw new Error("Latest date must be after earliest date");
+    if (input.doctorId) {
+      const [doctor] = await db.select({ id: usersTable.id }).from(usersTable).where(and(eq(usersTable.id, input.doctorId), eq(usersTable.clinicId, clinicId))).limit(1);
+      if (!doctor) throw new Error("Doctor not found");
+    }
+    if (input.serviceId) {
+      const [service] = await db.select({ id: clinicServicesTable.id }).from(clinicServicesTable).where(and(eq(clinicServicesTable.id, input.serviceId), eq(clinicServicesTable.clinicId, clinicId))).limit(1);
+      if (!service) throw new Error("Service not found");
+    }
     const patch: Record<string, any> = { updatedAt: new Date() };
     for (const key of [
       "doctorId",

@@ -111,6 +111,8 @@ const RegisterAndQueueBody = z.object({
   collectedAmount: z.number().min(0).optional(),
   paymentStatus: z.enum(["free", "unpaid"]).optional(),
   paymentReference: z.string().max(120).nullish(),
+  whatsappConsent: z.boolean().optional(),
+  preferredLanguage: z.enum(["ar", "en"]).optional(),
 });
 
 router.post("/register-and-queue", async (req: any, res) => {

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { customFetch, useListPatients } from "@workspace/api-client-react";
+import { customFetch, useListPatients, useListTeamMembers } from "@workspace/api-client-react";
 import { CalendarClock, Loader2, Pause, Play, Plus, Trash2 } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
@@ -17,7 +17,14 @@ type WaitlistEntry = {
   patientId: string;
   patientName: string | null;
   patientPhone: string | null;
+  doctorId: string | null;
+  serviceId: string | null;
   durationMinutes: number;
+  earliestDate: string | null;
+  latestDate: string | null;
+  preferredTimeFrom: string | null;
+  preferredTimeTo: string | null;
+  acceptsSameDay: boolean;
   priority: number;
   status: string;
   notes: string | null;
@@ -42,12 +49,22 @@ export default function CancellationWaitlistPage() {
   const [durationMinutes, setDurationMinutes] = useState(30);
   const [priority, setPriority] = useState(0);
   const [notes, setNotes] = useState("");
+  const [doctorId, setDoctorId] = useState("");
+  const [serviceId, setServiceId] = useState("");
+  const [earliestDate, setEarliestDate] = useState("");
+  const [latestDate, setLatestDate] = useState("");
+  const [preferredTimeFrom, setPreferredTimeFrom] = useState("");
+  const [preferredTimeTo, setPreferredTimeTo] = useState("");
+  const [acceptsSameDay, setAcceptsSameDay] = useState(true);
 
   const patients = useListPatients(
     clinicId,
     { limit: 1000 },
     { query: { enabled: !!clinicId, queryKey: ["recovery-patients", clinicId] } },
   );
+  const team = useListTeamMembers(clinicId, { query: { enabled: !!clinicId, queryKey: ["appointment-team", clinicId] } });
+  const doctors = (team.data?.members ?? []).filter((member) => ["doctor", "admin"].includes(member.role as string));
+  const services = useQuery<{ data: Array<{ id: string; name: string; durationMinutes: number; active: boolean }> }>({ queryKey: ["appointment-recovery-services", clinicId], queryFn: () => customFetch(`/api/clinics/${clinicId}/appointment-recovery/services`), enabled: !!clinicId });
   const waitlist = useQuery<{ data: WaitlistEntry[] }>({
     queryKey: ["cancellation-waitlist", clinicId],
     queryFn: () => customFetch(`/api/clinics/${clinicId}/appointment-recovery/waitlist`),
@@ -70,10 +87,16 @@ export default function CancellationWaitlistPage() {
         method: "POST",
         body: JSON.stringify({
           patientId,
+          doctorId: doctorId || null,
+          serviceId: serviceId || null,
           durationMinutes,
+          earliestDate: earliestDate || null,
+          latestDate: latestDate || null,
+          preferredTimeFrom: preferredTimeFrom || null,
+          preferredTimeTo: preferredTimeTo || null,
           priority,
           notes: notes.trim() || null,
-          acceptsSameDay: true,
+          acceptsSameDay,
         }),
       }),
     onSuccess: () => {
@@ -135,7 +158,7 @@ export default function CancellationWaitlistPage() {
             <>
               <div className="mb-6 rounded-xl border border-border bg-card p-5">
                 <h2 className="mb-4 font-semibold">{t("recovery.addPatient")}</h2>
-                <div className="grid gap-4 md:grid-cols-[2fr_1fr_1fr_2fr_auto] md:items-end">
+                <div className="grid gap-4 md:grid-cols-3 md:items-end">
                   <div>
                     <Label>{t("recovery.patient")}</Label>
                     <select
@@ -171,6 +194,13 @@ export default function CancellationWaitlistPage() {
                       onChange={(event) => setPriority(Number(event.target.value))}
                     />
                   </div>
+                  <div><Label>{t("recovery.doctor")}</Label><select className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={doctorId} onChange={(e) => setDoctorId(e.target.value)}><option value="">{t("recovery.anyDoctor")}</option>{doctors.map((doctor) => <option key={doctor.id} value={doctor.id}>{doctor.name || doctor.email}</option>)}</select></div>
+                  <div><Label>{t("recovery.service")}</Label><select className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={serviceId} onChange={(e) => { setServiceId(e.target.value); const service = services.data?.data.find((item) => item.id === e.target.value); if (service) setDurationMinutes(service.durationMinutes); }}><option value="">{t("recovery.anyService")}</option>{(services.data?.data ?? []).filter((service) => service.active).map((service) => <option key={service.id} value={service.id}>{service.name}</option>)}</select></div>
+                  <div><Label>{t("recovery.earliestDate")}</Label><Input className="mt-1" type="date" value={earliestDate} onChange={(e) => setEarliestDate(e.target.value)} /></div>
+                  <div><Label>{t("recovery.latestDate")}</Label><Input className="mt-1" type="date" value={latestDate} onChange={(e) => setLatestDate(e.target.value)} /></div>
+                  <div><Label>{t("recovery.preferredFrom")}</Label><Input className="mt-1" type="time" value={preferredTimeFrom} onChange={(e) => setPreferredTimeFrom(e.target.value)} /></div>
+                  <div><Label>{t("recovery.preferredTo")}</Label><Input className="mt-1" type="time" value={preferredTimeTo} onChange={(e) => setPreferredTimeTo(e.target.value)} /></div>
+                  <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-primary" checked={acceptsSameDay} onChange={(e) => setAcceptsSameDay(e.target.checked)} />{t("recovery.acceptsSameDay")}</label>
                   <div>
                     <Label>{t("recovery.notes")}</Label>
                     <Input
@@ -207,6 +237,11 @@ export default function CancellationWaitlistPage() {
                         <p className="font-medium">{entry.patientName ?? entry.patientId}</p>
                         <p className="text-sm text-muted-foreground">
                           {entry.patientPhone ?? ""} · {entry.durationMinutes} min
+                          {entry.doctorId ? ` · ${doctors.find((d) => d.id === entry.doctorId)?.name ?? t("recovery.doctor")}` : ""}
+                          {entry.serviceId ? ` · ${services.data?.data.find((service) => service.id === entry.serviceId)?.name ?? t("recovery.service")}` : ""}
+                          {entry.earliestDate || entry.latestDate ? ` · ${entry.earliestDate ?? "…"} → ${entry.latestDate ?? "…"}` : ""}
+                          {entry.preferredTimeFrom || entry.preferredTimeTo ? ` · ${entry.preferredTimeFrom ?? "…"}–${entry.preferredTimeTo ?? "…"}` : ""}
+                          {` · ${entry.acceptsSameDay ? t("recovery.sameDay") : t("recovery.notSameDay")}`}
                           {entry.notes ? ` · ${entry.notes}` : ""}
                         </p>
                       </div>
@@ -250,7 +285,7 @@ export default function CancellationWaitlistPage() {
                     {tasks.data.data.slice(0, 20).map((task) => (
                       <div key={task.id} className="flex items-center gap-3 rounded-lg bg-muted/40 px-3 py-2 text-sm">
                         <span className="flex-1">
-                          {task.type} · {new Date(task.dueAt).toLocaleString()}
+                          {t(`recovery.task.${task.type}`) === `recovery.task.${task.type}` ? t("recovery.task.generic") : t(`recovery.task.${task.type}`)} · {new Date(task.dueAt).toLocaleString()}
                         </span>
                         <Button variant="ghost" size="sm" onClick={() => completeTask.mutate(task.id)}>
                           {t("recovery.complete")}
