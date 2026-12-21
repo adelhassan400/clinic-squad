@@ -41,6 +41,7 @@ export function authHeaders(token: string) {
 }
 
 export async function loginInBrowser(page: Page, email = "admin@demo.com", password = "demo1234") {
+  await page.addInitScript(() => localStorage.setItem("clinic_lang", "en"));
   await page.goto("/login");
   await page.getByTestId("input-email").fill(email);
   await page.getByTestId("input-password").fill(password);
