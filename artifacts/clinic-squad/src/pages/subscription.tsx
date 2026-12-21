@@ -34,8 +34,8 @@ export default function SubscriptionPage() {
     const basic = Number(settingsQ.data?.basicMonthlyPrice ?? 400);
     const premium = Number(settingsQ.data?.premiumMonthlyPrice ?? 1499);
     return [
-      { id: "basic" as const, name: t("pricing.basic.name"), monthlyPrice: basic, annualPrice: basic * 10, desc: t("sub.basicDesc"), features: [t("planfeat.max500"), t("planfeat.records"), t("planfeat.queue"), t("planfeat.scheduling"), t("planfeat.finances"), t("planfeat.staff2"), t("planfeat.stdSupport")] },
-      { id: "premium" as const, name: t("pricing.premium.name"), monthlyPrice: premium, annualPrice: premium * 10, desc: t("sub.premiumDesc"), features: [t("planfeat.allBasic"), t("planfeat.recovery"), t("planfeat.insights"), t("planfeat.reports"), t("planfeat.staff10"), t("planfeat.prioritySupport"), t("planfeat.aiSoon")], highlighted: true },
+      { id: "basic" as const, name: t("pricing.basic.name"), monthlyPrice: basic, annualPrice: basic * 10, desc: t("sub.basicDesc"), features: [t("planfeat.records"), t("planfeat.queue"), t("planfeat.scheduling"), t("planfeat.finances"), t("planfeat.staff2"), t("planfeat.stdSupport")] },
+      { id: "premium" as const, name: t("pricing.premium.name"), monthlyPrice: premium, annualPrice: premium * 10, desc: t("sub.premiumDesc"), features: [t("planfeat.allBasic"), t("planfeat.recovery"), t("planfeat.insights"), t("planfeat.reports"), t("planfeat.staff10"), t("planfeat.prioritySupport")], highlighted: true },
     ];
   }, [settingsQ.data, t]);
   const currentPlanObj = plans.find(p => p.id === selected);
