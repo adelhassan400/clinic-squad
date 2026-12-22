@@ -7,6 +7,7 @@ import { useLang } from "@/lib/lang";
 import { useQuery } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { formatPlanPrice } from "@/lib/plan-price";
 import { WhatsAppSupportButton } from "@/components/WhatsAppSupportButton";
 import {
   Shield, Users, Calendar, TrendingUp, CheckCircle,
@@ -89,16 +90,6 @@ interface PublicPricing {
   basicMonthlyPrice: string;
   premiumMonthlyPrice: string;
   updatedAt: string | null;
-}
-
-// Prices always come from Platform Settings (/api/platform/public-pricing). There is no
-// hard-coded number here, so a stale price can never show: while loading we show "...",
-// and if the request fails we show "Contact us" instead of guessing.
-function formatPlanPrice(value: string | undefined, state: "loading" | "error" | "ok", lang: string) {
-  if (state === "loading") return "...";
-  const price = value?.trim();
-  if (state === "error" || !price) return lang === "ar" ? "تواصل معنا" : "Contact us";
-  return /(?:EGP|جنيه|£|\$|€)/i.test(price) ? price : `${price} EGP`;
 }
 
 export default function LandingPage() {
