@@ -136,6 +136,15 @@ export default function LandingPage() {
     },
   ];
 
+  const comparisonRows = [
+    [lang === "ar" ? "إدارة المرضى والمواعيد" : "Patient and appointment management", lang === "ar" ? "نعم" : "Yes", lang === "ar" ? "نعم" : "Yes"],
+    [lang === "ar" ? "استرداد المواعيد عبر WhatsApp" : "Appointment Recovery on WhatsApp", lang === "ar" ? "لا" : "No", lang === "ar" ? "نعم" : "Yes"],
+    [lang === "ar" ? "رسائل Utility مشمولة" : "Included Utility messages", "—", lang === "ar" ? "1,500 شهريًا" : "1,500/month"],
+    [lang === "ar" ? "بعد حد الرسائل" : "After the message cap", "—", lang === "ar" ? "الإرسال يقف؛ التجاوز المعلن 0.75 جنيه عند تفعيل تحصيله" : "Sending stops; published overage is EGP 0.75 when billing is activated"],
+    [lang === "ar" ? "التحليلات" : "Insights", lang === "ar" ? "لا" : "No", lang === "ar" ? "نعم" : "Yes"],
+    [lang === "ar" ? "أعضاء الفريق غير صاحب الحساب" : "Team members besides the owner", "2", "10"],
+  ] as const;
+
   return (
     <div className="min-h-screen bg-background text-foreground">
       {/* Nav */}
@@ -436,24 +445,46 @@ export default function LandingPage() {
           ))}
         </div>
 
-        <div className="max-w-3xl mx-auto mt-12 overflow-x-auto rounded-2xl border border-border bg-background">
+        <div className="max-w-3xl mx-auto mt-12 space-y-3 sm:hidden" data-testid="pricing-comparison-mobile">
+          <h3 className="text-lg font-semibold">{lang === "ar" ? "المقارنة" : "Comparison"}</h3>
+          {comparisonRows.map(([label, basic, premium]) => (
+            <div key={label} className="rounded-2xl border border-border bg-background p-4">
+              <h4 className="font-semibold leading-relaxed">{label}</h4>
+              <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
+                <div className="rounded-xl bg-muted/40 p-3">
+                  <dt className="flex flex-wrap items-baseline gap-x-1.5 font-semibold">
+                    <bdi>Basic</bdi>
+                    <span className="text-muted-foreground">{lang === "ar" ? "400 جنيه" : "EGP 400"}</span>
+                  </dt>
+                  <dd className="mt-1 text-muted-foreground leading-relaxed">{basic}</dd>
+                </div>
+                <div className="rounded-xl bg-primary/5 p-3">
+                  <dt className="flex flex-wrap items-baseline gap-x-1.5 font-semibold">
+                    <bdi>Premium</bdi>
+                    <span className="text-muted-foreground">{lang === "ar" ? "1,499 جنيهًا" : "EGP 1,499"}</span>
+                  </dt>
+                  <dd className="mt-1 leading-relaxed">{premium}</dd>
+                </div>
+              </dl>
+            </div>
+          ))}
+        </div>
+
+        <div className="max-w-3xl mx-auto mt-12 hidden overflow-x-auto rounded-2xl border border-border bg-background sm:block" data-testid="pricing-comparison-desktop">
           <table className="w-full min-w-[560px] text-sm">
             <thead>
               <tr className="border-b border-border bg-muted/40 text-start">
                 <th className="p-4 font-semibold text-start">{lang === "ar" ? "المقارنة" : "Comparison"}</th>
-                <th className="p-4 font-semibold text-start">Basic — {lang === "ar" ? "400 جنيه" : "EGP 400"}</th>
-                <th className="p-4 font-semibold text-start">Premium — {lang === "ar" ? "1,499 جنيهًا" : "EGP 1,499"}</th>
+                <th className="p-4 font-semibold text-start">
+                  <span className="inline-flex flex-wrap items-baseline gap-x-1.5"><bdi>Basic</bdi><span>—</span><span>{lang === "ar" ? "400 جنيه" : "EGP 400"}</span></span>
+                </th>
+                <th className="p-4 font-semibold text-start">
+                  <span className="inline-flex flex-wrap items-baseline gap-x-1.5"><bdi>Premium</bdi><span>—</span><span>{lang === "ar" ? "1,499 جنيهًا" : "EGP 1,499"}</span></span>
+                </th>
               </tr>
             </thead>
             <tbody>
-              {[
-                [lang === "ar" ? "إدارة المرضى والمواعيد" : "Patient and appointment management", lang === "ar" ? "نعم" : "Yes", lang === "ar" ? "نعم" : "Yes"],
-                [lang === "ar" ? "استرداد المواعيد عبر WhatsApp" : "Appointment Recovery on WhatsApp", lang === "ar" ? "لا" : "No", lang === "ar" ? "نعم" : "Yes"],
-                [lang === "ar" ? "رسائل Utility مشمولة" : "Included Utility messages", "—", lang === "ar" ? "1,500 شهريًا" : "1,500/month"],
-                [lang === "ar" ? "بعد حد الرسائل" : "After the message cap", "—", lang === "ar" ? "الإرسال يقف؛ التجاوز المعلن 0.75 جنيه عند تفعيل تحصيله" : "Sending stops; published overage is EGP 0.75 when billing is activated"],
-                [lang === "ar" ? "التحليلات" : "Insights", lang === "ar" ? "لا" : "No", lang === "ar" ? "نعم" : "Yes"],
-                [lang === "ar" ? "أعضاء الفريق غير صاحب الحساب" : "Team members besides the owner", "2", "10"],
-              ].map(([label, basic, premium]) => (
+              {comparisonRows.map(([label, basic, premium]) => (
                 <tr key={label} className="border-b border-border last:border-0">
                   <td className="p-4 font-medium">{label}</td>
                   <td className="p-4 text-muted-foreground">{basic}</td>
@@ -463,7 +494,6 @@ export default function LandingPage() {
             </tbody>
           </table>
         </div>
-
         <div className="max-w-3xl mx-auto mt-6 grid sm:grid-cols-2 gap-4 text-sm">
           <div className="rounded-xl border border-border bg-background p-5">
             <h3 className="font-semibold mb-2">{lang === "ar" ? "تفعيل WhatsApp" : "WhatsApp activation"}</h3>
@@ -536,7 +566,11 @@ export default function LandingPage() {
             </div>
             <span className="font-semibold text-foreground">ClinicSquad</span>
           </div>
-          <p>2026 ClinicSquad. {lang === "ar" ? "لعيادات الأسنان والجلدية والتجميل في مصر." : "For dental and dermatology/aesthetic clinics in Egypt."}</p>
+          <p className="flex flex-wrap items-baseline justify-center gap-x-1.5 text-center md:justify-start md:text-start">
+            <span>2026</span>
+            <bdi>ClinicSquad.</bdi>
+            <span>{lang === "ar" ? "لعيادات الأسنان والجلدية والتجميل في مصر." : "For dental and dermatology/aesthetic clinics in Egypt."}</span>
+          </p>
           <div className="flex items-center gap-4">
             <a href="https://wa.me/201009360198" target="_blank" rel="noopener noreferrer" className="hover:text-foreground hover:underline" data-testid="footer-whatsapp">{lang === "ar" ? "واتساب" : "WhatsApp"}</a>
             <Link href="/terms" className="hover:text-foreground hover:underline">{lang === "ar" ? "شروط الخدمة" : "Terms"}</Link>
