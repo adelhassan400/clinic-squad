@@ -16,6 +16,16 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -84,31 +94,45 @@ export function DashboardLayout({ children }: Props) {
     }
   })();
   const [escalating, setEscalating] = useState(false);
+  const [writeAccessDialogOpen, setWriteAccessDialogOpen] = useState(false);
+  const [writeAccessReason, setWriteAccessReason] = useState("");
+  const [writeAccessError, setWriteAccessError] = useState<string | null>(null);
+  const trimmedWriteAccessReason = writeAccessReason.trim();
+  const writeAccessReasonTooShort = trimmedWriteAccessReason.length < 5;
+
+  const openWriteAccessDialog = () => {
+    setWriteAccessReason("");
+    setWriteAccessError(null);
+    setWriteAccessDialogOpen(true);
+  };
+
+  const closeWriteAccessDialog = () => {
+    if (escalating) return;
+    setWriteAccessDialogOpen(false);
+    setWriteAccessReason("");
+    setWriteAccessError(null);
+  };
+
   const escalateSupportSession = async () => {
-    if (!user || !token) return;
-    const reason = window.prompt(
-      "Reason for enabling write access in this support session (required):",
-    );
-    if (reason === null) return;
-    if (reason.trim().length < 5) {
-      window.alert("Please give a reason of at least 5 characters.");
-      return;
-    }
+    if (!user || !token || escalating || writeAccessReasonTooShort) return;
     setEscalating(true);
+    setWriteAccessError(null);
     try {
       const res = await fetch("/api/support/escalate", {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ reason: reason.trim() }),
+        body: JSON.stringify({ reason: trimmedWriteAccessReason }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.token) {
-        throw new Error(data?.error ?? "Could not enable write access");
+        throw new Error(data?.error ?? t("impersonation.writeAccessError"));
       }
       login(user, clinic, data.token);
+      setWriteAccessDialogOpen(false);
+      setWriteAccessReason("");
       window.location.reload();
     } catch (error: any) {
-      window.alert(error?.message ?? "Could not enable write access");
+      setWriteAccessError(error?.message ?? t("impersonation.writeAccessError"));
     } finally {
       setEscalating(false);
     }
@@ -405,16 +429,73 @@ export function DashboardLayout({ children }: Props) {
             <span>{t("impersonation.viewingAs")} <strong>{user?.name}</strong></span>
             <div className="flex items-center gap-2">
               {supportSessionReadOnly ? (
-                <Button size="sm" variant="secondary" onClick={escalateSupportSession} disabled={escalating} data-testid="button-escalate-support-session">
-                  {escalating ? "Enabling write access…" : "Enable write access"}
+                <Button size="sm" variant="secondary" onClick={openWriteAccessDialog} disabled={escalating} data-testid="button-escalate-support-session">
+                  {t("impersonation.enableWriteAccess")}
                 </Button>
               ) : (
-                <span className="text-xs font-medium text-destructive">Write access enabled for this session</span>
+                <span className="text-xs font-medium text-destructive">{t("impersonation.writeAccessEnabled")}</span>
               )}
               <Button size="sm" variant="outline" onClick={exitImpersonation}>{t("impersonation.returnToAdmin")}</Button>
             </div>
           </div>
         )}
+        <Dialog
+          open={writeAccessDialogOpen}
+          onOpenChange={(open) => {
+            if (open) {
+              setWriteAccessDialogOpen(true);
+            } else {
+              closeWriteAccessDialog();
+            }
+          }}
+        >
+          <DialogContent className="max-w-md" data-testid="dialog-enable-write-access">
+            <DialogHeader>
+              <DialogTitle>{t("impersonation.enableWriteAccessTitle")}</DialogTitle>
+              <DialogDescription>{t("impersonation.enableWriteAccessDesc")}</DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2">
+              <Label htmlFor="write-access-reason">{t("impersonation.writeAccessReason")}</Label>
+              <Textarea
+                id="write-access-reason"
+                value={writeAccessReason}
+                onChange={(event) => {
+                  setWriteAccessReason(event.target.value);
+                  if (writeAccessError) setWriteAccessError(null);
+                }}
+                placeholder={t("impersonation.writeAccessReasonPlaceholder")}
+                disabled={escalating}
+                autoFocus
+                data-testid="textarea-write-access-reason"
+              />
+              <p className="text-xs text-muted-foreground">{t("impersonation.writeAccessReasonHint")}</p>
+              {writeAccessError && (
+                <p className="text-sm text-destructive" role="alert" data-testid="write-access-error">
+                  {writeAccessError}
+                </p>
+              )}
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={closeWriteAccessDialog}
+                disabled={escalating}
+                data-testid="button-cancel-write-access"
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                type="button"
+                onClick={escalateSupportSession}
+                disabled={escalating || writeAccessReasonTooShort}
+                data-testid="button-confirm-write-access"
+              >
+                {escalating ? t("impersonation.enablingWriteAccess") : t("impersonation.enableWriteAccess")}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         {/* Top bar */}
         <header className="h-14 flex items-center gap-2 sm:gap-3 px-3 sm:px-4 border-b border-border bg-card">
           <Button
