@@ -17,6 +17,7 @@ import {
 } from "@workspace/db";
 import {
   appointmentDateTime,
+  buildRecoverySettingsValues,
   confirmationDueAt,
   dateInTimeZone,
   decodeRecoveryButtonPayload,
@@ -26,29 +27,12 @@ import {
   normalizeRecoveryAction,
   normalizeWhatsappPhone,
   rankWaitlistCandidates,
+  RECOVERY_DEFAULT_SETTINGS,
   recoveryRetryDelayMinutes,
 } from "../lib/appointment-recovery-policy.js";
 import { getWhatsappProvider } from "./whatsapp-provider.js";
 
-const DEFAULT_SETTINGS: {
-  enabled: boolean;
-  confirmationLeadHours: number;
-  finalReminderLeadHours: number;
-  offerHoldMinutes: number;
-  quietHoursStart: string;
-  quietHoursEnd: string;
-  whatsappProvider: string;
-  whatsappSenderId: string | null;
-} = {
-  enabled: false,
-  confirmationLeadHours: 24,
-  finalReminderLeadHours: 3,
-  offerHoldMinutes: 30,
-  quietHoursStart: "22:00",
-  quietHoursEnd: "08:00",
-  whatsappProvider: "disabled",
-  whatsappSenderId: null,
-};
+const DEFAULT_SETTINGS = RECOVERY_DEFAULT_SETTINGS;
 
 function serializeDates<T extends Record<string, any>>(row: T): T {
   const out: Record<string, any> = { ...row };
@@ -68,17 +52,15 @@ export class AppointmentRecoveryService {
     return serializeDates(row ?? { clinicId, ...DEFAULT_SETTINGS, createdAt: null, updatedAt: null });
   }
 
-  static async updateSettings(clinicId: string, input: Partial<typeof DEFAULT_SETTINGS>) {
-    const values = {
+  static async updateSettings(
+    clinicId: string,
+    input: Partial<typeof DEFAULT_SETTINGS> & Record<string, unknown>,
+  ) {
+    const values = buildRecoverySettingsValues(
       clinicId,
-      ...DEFAULT_SETTINGS,
-      ...input,
-      whatsappProvider:
-        input.whatsappProvider === "meta" && process.env.WHATSAPP_PROVIDER === "meta"
-          ? "meta"
-          : "disabled",
-      updatedAt: new Date(),
-    };
+      input,
+      process.env.WHATSAPP_PROVIDER === "meta",
+    );
     const [row] = await db
       .insert(appointmentRecoverySettingsTable)
       .values(values)

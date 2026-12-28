@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildRecoverySettingsValues,
   canManageRecoverySettings,
   canOperateRecovery,
   hasAppointmentRecoveryEntitlement,
@@ -38,6 +39,47 @@ test("appointment recovery is Premium-only, with active trial access", () => {
   assert.equal(hasAppointmentRecoveryEntitlement("trial", null, now), true);
   assert.equal(RECOVERY_MONTHLY_UTILITY_LIMIT, 1500);
   assert.equal(RECOVERY_OVERAGE_PRICE_EGP, 0.75);
+});
+
+test("first recovery settings save strips display-only fields before insert", () => {
+  const now = new Date("2026-12-28T12:00:00.000Z");
+  const values = buildRecoverySettingsValues(
+    "clinic-1",
+    {
+      clinicId: "clinic-1",
+      enabled: true,
+      confirmationLeadHours: 24,
+      finalReminderLeadHours: 3,
+      offerHoldMinutes: 30,
+      quietHoursStart: "22:00",
+      quietHoursEnd: "08:00",
+      whatsappProvider: "disabled",
+      whatsappSenderId: null,
+      createdAt: null,
+      updatedAt: null,
+      entitled: true,
+      subscriptionStatus: "trial",
+      monthlyUtilityLimit: 1500,
+      overagePriceEgp: 0.75,
+    },
+    false,
+    now,
+  );
+
+  assert.deepEqual(values, {
+    clinicId: "clinic-1",
+    enabled: true,
+    confirmationLeadHours: 24,
+    finalReminderLeadHours: 3,
+    offerHoldMinutes: 30,
+    quietHoursStart: "22:00",
+    quietHoursEnd: "08:00",
+    whatsappProvider: "disabled",
+    whatsappSenderId: null,
+    updatedAt: now,
+  });
+  assert.equal("createdAt" in values, false);
+  assert.equal("entitled" in values, false);
 });
 
 test("webhook actions normalize English and Arabic button values", () => {
