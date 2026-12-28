@@ -167,6 +167,9 @@ router.put("/:appointmentId", async (req: any, res) => {
     if (error.message === "Appointment not found") {
       return res.status(404).json({ error: error.message });
     }
+    if (error.code === "appointment_not_cancellable") {
+      return res.status(409).json({ error: error.message, code: error.code });
+    }
     return res.status(500).json({ error: error.message });
   }
 });

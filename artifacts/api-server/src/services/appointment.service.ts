@@ -2,6 +2,7 @@ import { eq, and, sql, count } from "drizzle-orm";
 import { db, appointmentsTable, patientsTable, usersTable, clinicServicesTable, Appointment } from "@workspace/db";
 import { randomUUID } from "crypto";
 import { AppointmentRecoveryService } from "./appointment-recovery.service.js";
+import { appointmentCancellationDecision } from "../lib/appointment-cancellation-policy.js";
 
 export interface AppointmentFilters {
   date?: string;
@@ -143,6 +144,16 @@ export class AppointmentService {
         .where(and(eq(appointmentsTable.id, appointmentId), eq(appointmentsTable.clinicId, clinicId)))
         .limit(1);
       if (!before) throw new Error("Appointment not found");
+      if (updates.status === "cancelled") {
+        const decision = appointmentCancellationDecision(before.status);
+        if (!decision.allowed) {
+          const error = new Error(
+            "Only a scheduled appointment can be cancelled.",
+          ) as Error & { code?: string };
+          error.code = decision.code;
+          throw error;
+        }
+      }
       await validateDoctorAndService(tx, clinicId, updates.doctorId, updates.serviceId);
       const dbUpdates: Record<string, any> = {};
       if (updates.status !== undefined) dbUpdates.status = updates.status;
@@ -187,7 +198,11 @@ export class AppointmentService {
       return { before, appointment: appt, patientVisitType: patient?.visitType ?? null };
     });
 
-    if (result.appointment.status === "cancelled" && result.before.status !== "cancelled") {
+    if (result.appointment.status === "cancelled") {
+      // Also run for an idempotent repeat cancellation. If recovery failed
+      // after the first status commit, retrying the same cancel request is
+      // the safe way to create the missing offer/task; the recovery service
+      // deduplicates active offers and pending no-match exceptions.
       await AppointmentRecoveryService.handleAppointmentCancelled(result.appointment);
     } else if (result.appointment.status === "scheduled") {
       await AppointmentRecoveryService.scheduleForAppointment(result.appointment);

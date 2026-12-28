@@ -448,21 +448,67 @@ export class AppointmentRecoveryService {
     return { scheduled: true };
   }
 
-  static async cancelTasksForAppointment(clinicId: string, appointmentId: string) {
+  static async cancelTasksForAppointment(
+    clinicId: string,
+    appointmentId: string,
+    types?: string[],
+  ) {
+    const conditions = [
+      eq(appointmentRecoveryTasksTable.clinicId, clinicId),
+      eq(appointmentRecoveryTasksTable.appointmentId, appointmentId),
+      eq(appointmentRecoveryTasksTable.status, "pending"),
+    ];
+    if (types?.length) {
+      conditions.push(inArray(appointmentRecoveryTasksTable.type, types));
+    }
     await db
       .update(appointmentRecoveryTasksTable)
       .set({ status: "cancelled", updatedAt: new Date() })
+      .where(and(...conditions));
+  }
+
+  private static async recordCancellationException(
+    appointment: Appointment,
+    reason: string,
+  ) {
+    const pendingExceptions = await db
+      .select()
+      .from(appointmentRecoveryTasksTable)
       .where(
         and(
-          eq(appointmentRecoveryTasksTable.clinicId, clinicId),
-          eq(appointmentRecoveryTasksTable.appointmentId, appointmentId),
+          eq(appointmentRecoveryTasksTable.clinicId, appointment.clinicId),
+          eq(appointmentRecoveryTasksTable.appointmentId, appointment.id),
+          eq(appointmentRecoveryTasksTable.type, "exception"),
           eq(appointmentRecoveryTasksTable.status, "pending"),
         ),
       );
+    const existing = pendingExceptions.find(
+      (task: any) => task.payload?.reason === reason,
+    );
+    if (existing) return existing.id;
+
+    const id = randomUUID();
+    await db.insert(appointmentRecoveryTasksTable).values({
+      id,
+      clinicId: appointment.clinicId,
+      appointmentId: appointment.id,
+      type: "exception",
+      status: "pending",
+      dueAt: new Date(),
+      payload: { reason },
+    });
+    return id;
   }
 
   static async handleAppointmentCancelled(appointment: Appointment, excludeWaitlistEntryId?: string) {
-    await this.cancelTasksForAppointment(appointment.clinicId, appointment.id);
+    // Only the cancelled appointment's own reminders stop. A pending
+    // slot_offer/exception is the recovery work itself and must survive an
+    // idempotent repeat cancellation.
+    await this.cancelTasksForAppointment(appointment.clinicId, appointment.id, [
+      "confirmation",
+      "final_reminder",
+      "no_response_check",
+    ]);
     const settings = await this.settingsRow(appointment.clinicId);
     if (!settings?.enabled) return { offered: false, reason: "disabled" };
     if (!(await this.entitlement(appointment.clinicId)).entitled) {
@@ -510,16 +556,11 @@ export class AppointmentRecoveryService {
     const today = dateInTimeZone(new Date(), timeZone);
     const [candidate] = rankWaitlistCandidates(entries, appointment, today);
     if (!candidate) {
-      await db.insert(appointmentRecoveryTasksTable).values({
-        id: randomUUID(),
-        clinicId: appointment.clinicId,
-        appointmentId: appointment.id,
-        type: "exception",
-        status: "pending",
-        dueAt: new Date(),
-        payload: { reason: "cancelled_slot_no_waitlist_match" },
-      });
-      return { offered: false, reason: "no_match" };
+      const taskId = await this.recordCancellationException(
+        appointment,
+        "cancelled_slot_no_waitlist_match",
+      );
+      return { offered: false, reason: "no_match", taskId };
     }
 
     const appointmentStart = appointmentDateTime(appointment.date, appointment.time, timeZone);
@@ -527,7 +568,13 @@ export class AppointmentRecoveryService {
     const expiresAt = new Date(
       Math.min(Date.now() + settings.offerHoldMinutes * 60 * 1000, latestUsefulExpiry.getTime()),
     );
-    if (expiresAt <= new Date()) return { offered: false, reason: "slot_too_close" };
+    if (expiresAt <= new Date()) {
+      const taskId = await this.recordCancellationException(
+        appointment,
+        "cancelled_slot_too_close",
+      );
+      return { offered: false, reason: "slot_too_close", taskId };
+    }
     const offerId = randomUUID();
     await db.transaction(async (tx: any) => {
       await tx.insert(appointmentSlotOffersTable).values({
@@ -543,6 +590,17 @@ export class AppointmentRecoveryService {
         .update(cancellationWaitlistEntriesTable)
         .set({ status: "offered", updatedAt: new Date() })
         .where(eq(cancellationWaitlistEntriesTable.id, candidate.id));
+      await tx
+        .update(appointmentRecoveryTasksTable)
+        .set({ status: "cancelled", updatedAt: new Date() })
+        .where(
+          and(
+            eq(appointmentRecoveryTasksTable.clinicId, appointment.clinicId),
+            eq(appointmentRecoveryTasksTable.appointmentId, appointment.id),
+            eq(appointmentRecoveryTasksTable.type, "exception"),
+            eq(appointmentRecoveryTasksTable.status, "pending"),
+          ),
+        );
       await tx.insert(appointmentRecoveryTasksTable).values({
         id: randomUUID(),
         clinicId: appointment.clinicId,
