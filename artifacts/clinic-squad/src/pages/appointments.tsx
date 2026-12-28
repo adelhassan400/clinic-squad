@@ -32,6 +32,7 @@ import {
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -298,8 +299,8 @@ interface DayCalendarProps {
   onPickDate: (d: string) => void;
   onClickSlot: (time: string) => void;
   onComplete: (id: string) => void;
-  onCancel: (id: string) => void;
-  onDelete: (id: string) => void;
+  onCancel: (appointment: Appointment) => void;
+  onDelete: (appointment: Appointment) => void;
   onCheckIn: (id: string, patientId: string, patientName: string) => void;
   checkingInId: string | null;
   currencyCode: string;
@@ -582,10 +583,24 @@ function DayCalendar({
                             )}
                           </button>
                         )}
+                        {appt.status === "scheduled" && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onCancel(appt);
+                            }}
+                            className="p-1 rounded-md hover:bg-destructive/10 text-destructive"
+                            title={t("appt.cancelAppointment")}
+                            aria-label={t("appt.cancelAppointment")}
+                            data-testid={`button-cancel-appt-${appt.id}`}
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            onDelete(appt.id);
+                            onDelete(appt);
                           }}
                           className="p-1 rounded-md hover:bg-destructive/10 text-destructive/70 hover:text-destructive"
                           title={t("presc.delete")}
@@ -642,6 +657,10 @@ export default function AppointmentsPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [checkingInId, setCheckingInId] = useState<string | null>(null);
   const [listSearch, setListSearch] = useState("");
+  const [cancelTarget, setCancelTarget] = useState<Appointment | null>(null);
+  const [cancelError, setCancelError] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<Appointment | null>(null);
+  const [deleteError, setDeleteError] = useState("");
 
   const { data: appointments, isLoading } = useListAppointments(
     clinicId,
@@ -675,6 +694,7 @@ export default function AppointmentsPage() {
   );
 
   const createMutation = useCreateAppointment();
+  const updateMutation = useUpdateAppointment();
   const deleteMutation = useDeleteAppointment();
   const patchPatient = useCheckIn(clinicId);
 
@@ -740,19 +760,60 @@ export default function AppointmentsPage() {
     );
   };
 
-  const handleDelete = (id: string) => {
-    if (!confirm(t("appt.confirmDelete"))) return;
+  const invalidateAppointmentViews = () => {
+    qc.invalidateQueries({
+      queryKey: getListAppointmentsQueryKey(clinicId),
+    });
+    qc.invalidateQueries({ queryKey: ["cancellation-waitlist", clinicId] });
+    qc.invalidateQueries({ queryKey: ["appointment-recovery-tasks", clinicId] });
+    qc.invalidateQueries({ queryKey: ["appointment-recovery-metrics", clinicId] });
+  };
+
+  const openCancelDialog = (appointment: Appointment) => {
+    setCancelError("");
+    setCancelTarget(appointment);
+  };
+
+  const handleCancel = () => {
+    if (!cancelTarget) return;
+    setCancelError("");
+    updateMutation.mutate(
+      {
+        clinicId,
+        appointmentId: cancelTarget.id,
+        data: {
+          status: "cancelled",
+          cancellationReason: "clinic_cancelled",
+        } as any,
+      },
+      {
+        onSuccess: () => {
+          toast({ title: t("appt.toast.cancelled") });
+          invalidateAppointmentViews();
+          setCancelTarget(null);
+        },
+        onError: () => setCancelError(t("appt.toast.cancelFailed")),
+      },
+    );
+  };
+
+  const openDeleteDialog = (appointment: Appointment) => {
+    setDeleteError("");
+    setDeleteTarget(appointment);
+  };
+
+  const handleDelete = () => {
+    if (!deleteTarget) return;
+    setDeleteError("");
     deleteMutation.mutate(
-      { clinicId, appointmentId: id },
+      { clinicId, appointmentId: deleteTarget.id },
       {
         onSuccess: () => {
           toast({ title: t("appt.toast.deleted") });
-          qc.invalidateQueries({
-            queryKey: getListAppointmentsQueryKey(clinicId),
-          });
+          invalidateAppointmentViews();
+          setDeleteTarget(null);
         },
-        onError: () =>
-          toast({ title: t("appt.toast.failed"), variant: "destructive" }),
+        onError: () => setDeleteError(t("appt.toast.deleteFailed")),
       },
     );
   };
@@ -827,8 +888,8 @@ export default function AppointmentsPage() {
                 setAddOpen(true);
               }}
               onComplete={() => {}}
-              onCancel={() => {}}
-              onDelete={handleDelete}
+              onCancel={openCancelDialog}
+              onDelete={openDeleteDialog}
               onCheckIn={handleCheckIn}
               checkingInId={checkingInId}
               currencyCode="EGP"
@@ -846,8 +907,8 @@ export default function AppointmentsPage() {
                 />
               </div>
               <div className="overflow-x-auto">
-                <div className="min-w-[900px]">
-                  <div className="grid grid-cols-[120px_80px_minmax(220px,1fr)_140px_auto_140px] gap-4 px-6 py-3 border-b border-border bg-muted/30 text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                <div className="min-w-[980px]">
+                  <div className="grid grid-cols-[120px_80px_minmax(220px,1fr)_140px_auto_220px] gap-4 px-6 py-3 border-b border-border bg-muted/30 text-xs font-medium text-muted-foreground uppercase tracking-wider">
                     <span>{t("appt.date")}</span>
                     <span>{t("appt.time")}</span>
                     <span>{t("patients.name")}</span>
@@ -870,7 +931,7 @@ export default function AppointmentsPage() {
                       <div
                         key={appt.id}
                         data-testid={`appt-row-${appt.id}`}
-                        className="grid grid-cols-[120px_80px_minmax(220px,1fr)_140px_auto_140px] gap-4 items-center px-6 py-4 border-b border-border last:border-0 hover:bg-muted/30 transition-colors"
+                        className="grid grid-cols-[120px_80px_minmax(220px,1fr)_140px_auto_220px] gap-4 items-center px-6 py-4 border-b border-border last:border-0 hover:bg-muted/30 transition-colors"
                       >
                         <span className="text-sm">
                           {new Date(`${appt.date}T00:00:00`).toLocaleDateString(
@@ -916,11 +977,24 @@ export default function AppointmentsPage() {
                           >
                             <MessageCircle className="w-3.5 h-3.5" />
                           </Button>
+                          {appt.status === "scheduled" && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-8 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                              onClick={() => openCancelDialog(appt)}
+                              data-testid={`button-cancel-appt-${appt.id}`}
+                            >
+                              <XCircle className="w-3.5 h-3.5 me-1.5" />
+                              {t("appt.cancelAppointment")}
+                            </Button>
+                          )}
                           <Button
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-destructive hover:bg-destructive/10"
-                            onClick={() => handleDelete(appt.id)}
+                            onClick={() => openDeleteDialog(appt)}
+                            title={t("presc.delete")}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </Button>
@@ -933,6 +1007,124 @@ export default function AppointmentsPage() {
             </div>
           )}
         </div>
+
+        <Dialog
+          open={!!cancelTarget}
+          onOpenChange={(open) => {
+            if (!open && !updateMutation.isPending) setCancelTarget(null);
+          }}
+        >
+          <DialogContent className="max-w-md" data-testid="dialog-cancel-appointment">
+            <DialogHeader>
+              <DialogTitle>{t("appt.cancelTitle")}</DialogTitle>
+              <DialogDescription>{t("appt.cancelDescription")}</DialogDescription>
+            </DialogHeader>
+            {cancelTarget && (
+              <div className="rounded-lg bg-muted/50 p-3 text-sm">
+                <p className="font-semibold">{cancelTarget.patientName}</p>
+                <p className="mt-1 text-muted-foreground">
+                  {new Date(`${cancelTarget.date}T00:00:00`).toLocaleDateString(
+                    lang === "ar" ? "ar-EG" : "en-US",
+                  )}{" "}
+                  · <span className="font-mono">{cancelTarget.time}</span>
+                </p>
+              </div>
+            )}
+            {cancelError && (
+              <p
+                className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
+                role="alert"
+                data-testid="cancel-appointment-error"
+              >
+                {cancelError}
+              </p>
+            )}
+            <div className="flex flex-wrap justify-end gap-3 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={updateMutation.isPending}
+                onClick={() => setCancelTarget(null)}
+                data-testid="button-keep-appointment"
+              >
+                {t("appt.keepAppointment")}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={updateMutation.isPending}
+                onClick={handleCancel}
+                data-testid="button-confirm-cancel-appointment"
+              >
+                {updateMutation.isPending && (
+                  <Loader2 className="w-4 h-4 me-2 animate-spin" />
+                )}
+                {updateMutation.isPending
+                  ? t("appt.cancelling")
+                  : t("appt.confirmCancel")}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog
+          open={!!deleteTarget}
+          onOpenChange={(open) => {
+            if (!open && !deleteMutation.isPending) setDeleteTarget(null);
+          }}
+        >
+          <DialogContent className="max-w-md" data-testid="dialog-delete-appointment">
+            <DialogHeader>
+              <DialogTitle>{t("appt.deleteTitle")}</DialogTitle>
+              <DialogDescription>{t("appt.deleteDescription")}</DialogDescription>
+            </DialogHeader>
+            {deleteTarget && (
+              <div className="rounded-lg bg-muted/50 p-3 text-sm">
+                <p className="font-semibold">{deleteTarget.patientName}</p>
+                <p className="mt-1 text-muted-foreground">
+                  {new Date(`${deleteTarget.date}T00:00:00`).toLocaleDateString(
+                    lang === "ar" ? "ar-EG" : "en-US",
+                  )}{" "}
+                  · <span className="font-mono">{deleteTarget.time}</span>
+                </p>
+              </div>
+            )}
+            {deleteError && (
+              <p
+                className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
+                role="alert"
+                data-testid="delete-appointment-error"
+              >
+                {deleteError}
+              </p>
+            )}
+            <div className="flex flex-wrap justify-end gap-3 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={deleteMutation.isPending}
+                onClick={() => setDeleteTarget(null)}
+                data-testid="button-keep-appointment-record"
+              >
+                {t("appt.keepRecord")}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={deleteMutation.isPending}
+                onClick={handleDelete}
+                data-testid="button-confirm-delete-appointment"
+              >
+                {deleteMutation.isPending && (
+                  <Loader2 className="w-4 h-4 me-2 animate-spin" />
+                )}
+                {deleteMutation.isPending
+                  ? t("appt.deleting")
+                  : t("appt.confirmDeleteAction")}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
 
         <Dialog open={addOpen} onOpenChange={setAddOpen}>
           <DialogContent className="max-w-md">
