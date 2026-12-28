@@ -22,6 +22,52 @@ export function hasAppointmentRecoveryEntitlement(
 export const RECOVERY_SETTINGS_ROLES = ["admin", "manager", "superadmin"];
 export const RECOVERY_OPERATOR_ROLES = ["admin", "manager", "secretary", "superadmin"];
 
+export const RECOVERY_DEFAULT_SETTINGS = {
+  enabled: false,
+  confirmationLeadHours: 24,
+  finalReminderLeadHours: 3,
+  offerHoldMinutes: 30,
+  quietHoursStart: "22:00",
+  quietHoursEnd: "08:00",
+  whatsappProvider: "disabled",
+  whatsappSenderId: null as string | null,
+};
+
+export type RecoverySettingsInput = Partial<typeof RECOVERY_DEFAULT_SETTINGS> &
+  Record<string, unknown>;
+
+/**
+ * Build the exact column values for an appointment-recovery settings upsert.
+ *
+ * The settings route merges the current settings object with the request
+ * patch. For a clinic that has never saved settings, that object contains
+ * display-only fields such as entitled and createdAt: null. Passing those
+ * through to the insert makes the first save fail on the NOT NULL created_at
+ * column, so only persisted settings columns may cross this boundary.
+ */
+export function buildRecoverySettingsValues(
+  clinicId: string,
+  input: RecoverySettingsInput,
+  whatsappProviderEnabled: boolean,
+  now = new Date(),
+) {
+  return {
+    clinicId,
+    enabled: input.enabled ?? RECOVERY_DEFAULT_SETTINGS.enabled,
+    confirmationLeadHours:
+      input.confirmationLeadHours ?? RECOVERY_DEFAULT_SETTINGS.confirmationLeadHours,
+    finalReminderLeadHours:
+      input.finalReminderLeadHours ?? RECOVERY_DEFAULT_SETTINGS.finalReminderLeadHours,
+    offerHoldMinutes: input.offerHoldMinutes ?? RECOVERY_DEFAULT_SETTINGS.offerHoldMinutes,
+    quietHoursStart: input.quietHoursStart ?? RECOVERY_DEFAULT_SETTINGS.quietHoursStart,
+    quietHoursEnd: input.quietHoursEnd ?? RECOVERY_DEFAULT_SETTINGS.quietHoursEnd,
+    whatsappProvider:
+      input.whatsappProvider === "meta" && whatsappProviderEnabled ? "meta" : "disabled",
+    whatsappSenderId: input.whatsappSenderId ?? null,
+    updatedAt: now,
+  };
+}
+
 export function canManageRecoverySettings(
   role: string | null | undefined,
   isFounder = false,
