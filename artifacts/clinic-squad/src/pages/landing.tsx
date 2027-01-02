@@ -170,10 +170,11 @@ export default function LandingPage() {
             <Link href="/login">
               <Button variant="ghost" size="sm" className="px-2 sm:px-3" data-testid="link-login">{t("nav.signIn")}</Button>
             </Link>
-            <Link href="/register">
-              <Button size="sm" data-testid="link-register" className="flex px-2.5 sm:px-3">
-                {t("nav.startTrial")}
-                <ArrowRight className="w-3 h-3 ms-1.5 rtl:-scale-x-100" />
+            <Link href="/register" className="shrink-0">
+              <Button size="sm" data-testid="link-register" className="flex px-2.5 sm:px-3 whitespace-nowrap">
+                <span className="sm:hidden">{lang === "ar" ? "ابدأ التجربة" : "Start Trial"}</span>
+                <span className="hidden sm:inline">{t("nav.startTrial")}</span>
+                <ArrowRight className="hidden sm:block w-3 h-3 ms-1.5 rtl:-scale-x-100" />
               </Button>
             </Link>
           </div>
