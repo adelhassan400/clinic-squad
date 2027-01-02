@@ -17,5 +17,13 @@ export function formatPlanPrice(
     return fraction ? `${grouped}.${fraction}` : grouped;
   });
 
+  if (lang === "ar") {
+    // Arabic pages name the currency in Arabic, matching the comparison table:
+    // "400 جنيه" but "1,499 جنيهًا".
+    const numeric = Number(price.replace(/[^\d.]/g, ""));
+    const currency = numeric >= 1000 ? "جنيهًا" : "جنيه";
+    const withoutEgp = formatted.replace(/\s*EGP\s*/i, " ").trim();
+    return /جنيه/.test(withoutEgp) ? withoutEgp : `${withoutEgp} ${currency}`;
+  }
   return /(?:EGP|جنيه|£|\$|€)/i.test(formatted) ? formatted : `${formatted} EGP`;
 }

@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&family=Cairo:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&family=Readex+Pro:wght@400;500;600&display=swap');
 @import "tailwindcss";
 @import "tw-animate-css";
 @plugin "@tailwindcss/typography";
@@ -212,12 +212,18 @@
   --shadow-2xl: 0px 50px 100px -20px rgba(0,0,0,.6);
 }
 
-/* Arabic: use Cairo (already loaded above) so letters join and size correctly
-   instead of falling back to whatever the device picks. No letter spacing. */
+/* Arabic: Readex Pro, drawn for Arabic with real weights, so letters join and
+   size correctly instead of falling back to whatever the device picks.
+   No letter spacing on Arabic. */
 html[dir="rtl"] {
-  --app-font-sans: 'Cairo', 'Inter', sans-serif;
-  --app-font-serif: 'Cairo', 'Plus Jakarta Sans', serif;
+  --app-font-sans: 'Readex Pro', 'Inter', sans-serif;
+  --app-font-serif: 'Readex Pro', 'Plus Jakarta Sans', serif;
   letter-spacing: 0;
+}
+
+/* Landing page icons: one quiet stroke everywhere (unslop polish). */
+.landing .lucide {
+  stroke-width: 1.5;
 }
 
 @layer base {
