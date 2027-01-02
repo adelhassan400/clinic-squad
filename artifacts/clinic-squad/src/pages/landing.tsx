@@ -146,7 +146,7 @@ export default function LandingPage() {
   ] as const;
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="landing min-h-screen bg-background text-foreground">
       {/* Nav */}
       <nav className="sticky top-0 z-50 border-b border-border bg-background/90 backdrop-blur-md">
         <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 flex items-center gap-2 sm:gap-6">
@@ -154,7 +154,7 @@ export default function LandingPage() {
             <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center">
               <Shield className="w-4 h-4 text-primary-foreground" />
             </div>
-            <span className="font-serif font-bold text-lg">ClinicSquad</span>
+            <span className="hidden min-[480px]:inline font-serif font-semibold text-lg">ClinicSquad</span>
           </div>
           <div className="hidden md:flex items-center gap-6 ms-6 text-sm text-muted-foreground">
             <a href="#recovery" className="hover:text-foreground transition-colors">{lang === "ar" ? "استرداد المواعيد" : "Appointment Recovery"}</a>
@@ -173,7 +173,7 @@ export default function LandingPage() {
             <Link href="/register">
               <Button size="sm" data-testid="link-register" className="flex px-2.5 sm:px-3">
                 {t("nav.startTrial")}
-                <ArrowRight className="w-3 h-3 ms-1.5" />
+                <ArrowRight className="w-3 h-3 ms-1.5 rtl:-scale-x-100" />
               </Button>
             </Link>
           </div>
@@ -181,61 +181,96 @@ export default function LandingPage() {
       </nav>
 
       {/* Hero */}
-      <section className="max-w-6xl mx-auto px-6 pt-24 pb-20 text-center">
-        <Badge className="mb-6 bg-primary/10 text-primary border-primary/20 text-sm px-4 py-1.5">
-          {t("hero.badge")}
-        </Badge>
-        <h1 className="text-5xl md:text-7xl font-serif font-bold mb-6 leading-tight">
-          {t("hero.title1")}
-          <span className="text-primary"> {t("hero.title2")}</span>
-        </h1>
-        <p className="text-xl text-muted-foreground max-w-2xl mx-auto mb-10 leading-relaxed">
-          {t("hero.subtitle")}
-        </p>
-        <div className="flex flex-col sm:flex-row gap-4 justify-center">
-          <Link href="/register">
-            <Button size="lg" className="text-base px-8" data-testid="hero-cta-primary">
-              {t("hero.cta1")}
-              <ArrowRight className="w-4 h-4 ms-2" />
-            </Button>
-          </Link>
-          <a href={pilotHref} target="_blank" rel="noopener noreferrer">
-            <Button size="lg" variant="outline" className="text-base px-8" data-testid="hero-cta-secondary">
+      <section className="max-w-6xl mx-auto px-6 pt-14 pb-16 lg:pt-24 lg:pb-20">
+        <div className="grid lg:grid-cols-[1.05fr_0.95fr] gap-12 items-center">
+          <div>
+            <h1 className="text-4xl sm:text-5xl lg:text-6xl font-serif font-semibold mb-6 leading-[1.35]">
+              {t("hero.title1")}
+              <span> {t("hero.title2")}</span>
+            </h1>
+            <p className="text-lg text-muted-foreground max-w-xl mb-8 leading-relaxed">
+              {t("hero.subtitle")}
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
+              <Link href="/register">
+                <Button size="lg" className="text-base px-8 w-full sm:w-auto" data-testid="hero-cta-primary">
+                  {t("hero.cta1")}
+                  <ArrowRight className="w-4 h-4 ms-2 rtl:-scale-x-100" />
+                </Button>
+              </Link>
+              <a href={pilotHref} target="_blank" rel="noopener noreferrer">
+                <Button size="lg" variant="outline" className="text-base px-8 w-full sm:w-auto" data-testid="hero-cta-secondary">
+                  <PhoneCall className="w-4 h-4 me-2" />
+                  {t("hero.cta2")}
+                </Button>
+              </a>
+            </div>
+            <p className="mt-5 text-sm text-muted-foreground">
+              {lang === "ar"
+                ? "من غير بطاقة بنكية. عدّ التجربة يبدأ بعد تفعيل الحساب، والتجربة تفتح Premium للاختبار."
+                : "No bank card required. The trial starts after account activation and opens Premium for testing."}
+            </p>
+          </div>
+        <div className="rounded-2xl border border-border bg-card p-6 shadow-sm" data-testid="recovery-waitlist-preview">
+          <div className="flex items-center justify-between gap-4 mb-5">
+            <div>
+              <h3 className="font-semibold">{lang === "ar" ? "قائمة انتظار الإلغاءات" : "Cancellation waitlist"}</h3>
+              <p className="text-sm text-muted-foreground">{lang === "ar" ? "تمثيل ببيانات تجريبية نظيفة" : "Illustrative preview with sample data"}</p>
+            </div>
+            <Badge variant="outline">{lang === "ar" ? "مكان فتح" : "Slot opened"}</Badge>
+          </div>
+          <div className="rounded-xl bg-primary/5 border border-primary/15 p-4 mb-4">
+            <p className="text-sm text-muted-foreground">{lang === "ar" ? "الموعد المتاح" : "Opened appointment"}</p>
+            <p className="font-semibold mt-1">{lang === "ar" ? "اليوم — 6:30 مساءً — جلسة 45 دقيقة" : "Today — 6:30 PM — 45-minute session"}</p>
+          </div>
+          <div className="space-y-3">
+            {[
+              { name: lang === "ar" ? "مريض منتظر 1" : "Waiting patient 1", meta: lang === "ar" ? "يقبل نفس اليوم — بانتظار الرد" : "Accepts same day — awaiting reply" },
+              { name: lang === "ar" ? "مريض منتظر 2" : "Waiting patient 2", meta: lang === "ar" ? "المرشح التالي عند الرفض" : "Next candidate if declined" },
+            ].map((row) => (
+              <div key={row.name} className="flex items-center justify-between gap-4 rounded-lg border border-border px-4 py-3">
+                <div>
+                  <p className="font-medium text-sm">{row.name}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">{row.meta}</p>
+                </div>
+                <ListChecks className="w-4 h-4 text-muted-foreground shrink-0" />
+              </div>
+            ))}
+          </div>
+          <div className="mt-5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" aria-label={lang === "ar" ? "مؤكد، إلغاء، مكان فتح، اتملى" : "Confirmed, cancelled, slot opened, filled"}>
+            {(lang === "ar" ? ["مؤكد", "إلغاء", "مكان فتح", "اتملى"] : ["Confirmed", "Cancelled", "Slot opened", "Filled"]).map((label, i) => (
+              <span key={label} className="inline-flex items-center gap-2">
+                {i > 0 && <span aria-hidden="true">{lang === "ar" ? "←" : "→"}</span>}
+                <span className={i === 2 ? "inline-flex items-center gap-1.5 font-semibold text-foreground" : undefined}>
+                  {i === 2 && <span className="w-2 h-2 rounded-full bg-primary" aria-hidden="true" />}
+                  {label}
+                </span>
+              </span>
+            ))}
+          </div>
+          <p className="mt-5 text-sm text-muted-foreground leading-relaxed">
+            {lang === "ar"
+              ? "متاح في Premium حتى 1,500 رسالة Utility شهريًا. يُفعَّل بعد إعداد رقم WhatsApp المخصص للعيادة واعتماد قوالب الرسائل."
+              : "Available in Premium with up to 1,500 Utility messages monthly. Activation follows setup of the clinic's dedicated WhatsApp number and approved message templates."}
+          </p>
+          <a href={pilotHref} target="_blank" rel="noopener noreferrer" className="inline-flex mt-5">
+            <Button variant="outline" data-testid="recovery-pilot-cta">
               <PhoneCall className="w-4 h-4 me-2" />
-              {t("hero.cta2")}
+              {lang === "ar" ? "اطلب Pilot لعيادتك" : "Request a pilot"}
             </Button>
           </a>
         </div>
-
-        <p className="mt-5 text-sm text-muted-foreground">
-          {lang === "ar"
-            ? "من غير بطاقة بنكية. عدّ التجربة يبدأ بعد تفعيل الحساب، والتجربة تفتح Premium للاختبار."
-            : "No bank card required. The trial starts after account activation and opens Premium for testing."}
-        </p>
-
-        {/* Reassurance points */}
-        <div className="mt-14 grid grid-cols-3 gap-4 sm:gap-8 max-w-2xl mx-auto">
-          {[
-            { value: "15 " + (lang === "ar" ? "يومًا" : "days"), key: "hero.stat.trial" },
-            { value: lang === "ar" ? "بدون بطاقة" : "No card", key: "hero.stat.patients" },
-            { value: lang === "ar" ? "عربي / EN" : "Arabic / EN", key: "hero.stat.langs" },
-          ].map(({ value, key }) => (
-            <div key={key} className="text-center">
-              <div className="text-2xl sm:text-3xl font-bold text-primary mb-1">{value}</div>
-              <div className="text-xs sm:text-sm text-muted-foreground">{t(key)}</div>
-            </div>
-          ))}
         </div>
       </section>
 
       {/* Appointment Recovery */}
-      <section id="recovery" className="border-t border-border bg-primary/5 py-20">
+      <section id="recovery" className="border-t border-border bg-muted/40 py-20">
         <div className="max-w-6xl mx-auto px-6">
           <div className="max-w-3xl mx-auto text-center mb-12">
-            <Badge className="mb-4 bg-primary/10 text-primary border-primary/20">
+            <p className="mb-4 text-sm text-muted-foreground">
               {lang === "ar" ? "ضمن Premium" : "Included in Premium"}
-            </Badge>
-            <h2 className="text-3xl md:text-4xl font-serif font-bold mb-4">
+            </p>
+            <h2 className="text-3xl md:text-4xl font-serif font-semibold mb-4 leading-[1.35]">
               {lang === "ar" ? "إلغاء واحد ممكن يتحول لموعد ممتلئ" : "One cancellation can become a filled appointment"}
             </h2>
             <p className="text-muted-foreground leading-relaxed">
@@ -245,69 +280,26 @@ export default function LandingPage() {
             </p>
           </div>
 
-          <div className="grid lg:grid-cols-[1.15fr_0.85fr] gap-8 items-stretch">
-            <div className="grid sm:grid-cols-3 lg:grid-cols-1 gap-4">
+          <div className="grid sm:grid-cols-3 gap-4">
               {recoverySteps.map(({ icon: Icon, title, desc }, idx) => (
                 <div key={title.en} className="rounded-xl border border-border bg-card p-5 flex gap-4">
-                  <div className="w-11 h-11 shrink-0 rounded-lg bg-primary/10 flex items-center justify-center">
-                    <Icon className="w-5 h-5 text-primary" />
-                  </div>
+                  <Icon className="w-[18px] h-[18px] shrink-0 mt-1 text-muted-foreground" />
                   <div>
-                    <p className="text-xs font-semibold text-primary mb-1">{lang === "ar" ? `الخطوة ${idx + 1}` : `Step ${idx + 1}`}</p>
+                    <p className="text-xs text-muted-foreground mb-1">{lang === "ar" ? `الخطوة ${idx + 1}` : `Step ${idx + 1}`}</p>
                     <h3 className="font-semibold mb-1">{title[lang]}</h3>
                     <p className="text-sm text-muted-foreground leading-relaxed">{desc[lang]}</p>
                   </div>
                 </div>
               ))}
             </div>
-
-            <div className="rounded-2xl border border-border bg-card p-6 shadow-sm" data-testid="recovery-waitlist-preview">
-              <div className="flex items-center justify-between gap-4 mb-5">
-                <div>
-                  <h3 className="font-bold">{lang === "ar" ? "قائمة انتظار الإلغاءات" : "Cancellation waitlist"}</h3>
-                  <p className="text-sm text-muted-foreground">{lang === "ar" ? "تمثيل ببيانات تجريبية نظيفة" : "Illustrative preview with sample data"}</p>
-                </div>
-                <Badge variant="outline">{lang === "ar" ? "مكان فتح" : "Slot opened"}</Badge>
-              </div>
-              <div className="rounded-xl bg-primary/5 border border-primary/15 p-4 mb-4">
-                <p className="text-sm text-muted-foreground">{lang === "ar" ? "الموعد المتاح" : "Opened appointment"}</p>
-                <p className="font-semibold mt-1">{lang === "ar" ? "اليوم — 6:30 مساءً — جلسة 45 دقيقة" : "Today — 6:30 PM — 45-minute session"}</p>
-              </div>
-              <div className="space-y-3">
-                {[
-                  { name: lang === "ar" ? "مريض منتظر 1" : "Waiting patient 1", meta: lang === "ar" ? "يقبل نفس اليوم — بانتظار الرد" : "Accepts same day — awaiting reply" },
-                  { name: lang === "ar" ? "مريض منتظر 2" : "Waiting patient 2", meta: lang === "ar" ? "المرشح التالي عند الرفض" : "Next candidate if declined" },
-                ].map((row) => (
-                  <div key={row.name} className="flex items-center justify-between gap-4 rounded-lg border border-border px-4 py-3">
-                    <div>
-                      <p className="font-medium text-sm">{row.name}</p>
-                      <p className="text-xs text-muted-foreground mt-0.5">{row.meta}</p>
-                    </div>
-                    <ListChecks className="w-4 h-4 text-primary shrink-0" />
-                  </div>
-                ))}
-              </div>
-              <p className="mt-5 text-sm text-muted-foreground leading-relaxed">
-                {lang === "ar"
-                  ? "متاح في Premium حتى 1,500 رسالة Utility شهريًا. يُفعَّل بعد إعداد رقم WhatsApp المخصص للعيادة واعتماد قوالب الرسائل."
-                  : "Available in Premium with up to 1,500 Utility messages monthly. Activation follows setup of the clinic's dedicated WhatsApp number and approved message templates."}
-              </p>
-              <a href={pilotHref} target="_blank" rel="noopener noreferrer" className="inline-flex mt-5">
-                <Button variant="outline" data-testid="recovery-pilot-cta">
-                  <PhoneCall className="w-4 h-4 me-2" />
-                  {lang === "ar" ? "اطلب Pilot لعيادتك" : "Request a pilot"}
-                </Button>
-              </a>
-            </div>
-          </div>
         </div>
       </section>
 
       {/* Product screens */}
-      <section id="screens" className="bg-primary/5 border-t border-border py-20">
+      <section id="screens" className="border-t border-border py-20">
       <div className="max-w-5xl mx-auto px-6">
         <div className="text-center mb-8">
-          <h2 className="text-3xl md:text-4xl font-serif font-bold mb-3">{lang === "ar" ? "شوف النظام من جوّه" : "See it in action"}</h2>
+          <h2 className="text-3xl md:text-4xl font-serif font-semibold mb-3 leading-[1.35]">{lang === "ar" ? "شوف النظام من جوّه" : "See it in action"}</h2>
           <p className="text-muted-foreground">
             {lang === "ar" ? "صور حقيقية من النظام ببيانات تجريبية." : "Real screens from the app, with sample data."}
           </p>
@@ -326,7 +318,7 @@ export default function LandingPage() {
           ))}
         </div>
         <div
-          className="relative rounded-xl border border-border overflow-hidden shadow-lg bg-card"
+          className="relative rounded-xl border border-border overflow-hidden shadow-sm bg-card"
           style={{ aspectRatio: screen === "dashboard" ? "1090 / 655" : "1090 / 748" }}
         >
           <img
@@ -351,15 +343,13 @@ export default function LandingPage() {
       <section id="features" className="bg-card border-y border-border py-20">
         <div className="max-w-6xl mx-auto px-6">
           <div className="text-center mb-14">
-            <h2 className="text-3xl md:text-4xl font-serif font-bold mb-4">{t("feat.title")}</h2>
+            <h2 className="text-3xl md:text-4xl font-serif font-semibold mb-4 leading-[1.35]">{t("feat.title")}</h2>
             <p className="text-muted-foreground max-w-xl mx-auto">{t("feat.subtitle")}</p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {features.map(({ icon: Icon, titleKey, descKey }) => (
-              <div key={titleKey} className="p-6 rounded-xl border border-border bg-background hover:border-primary/30 transition-colors">
-                <div className="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center mb-4">
-                  <Icon className="w-5 h-5 text-primary" />
-                </div>
+              <div key={titleKey} className="p-6 rounded-xl border border-border bg-background hover:border-foreground/20 transition-colors">
+                <Icon className="w-[18px] h-[18px] text-muted-foreground mb-4" />
                 <h3 className="font-semibold mb-2">{t(titleKey)}</h3>
                 <p className="text-sm text-muted-foreground leading-relaxed">{t(descKey)}</p>
               </div>
@@ -371,7 +361,7 @@ export default function LandingPage() {
       {/* How It Works */}
       <section id="how-it-works" className="py-20 max-w-6xl mx-auto px-6">
         <div className="text-center mb-14">
-          <h2 className="text-3xl md:text-4xl font-serif font-bold mb-4">{t("how.title")}</h2>
+          <h2 className="text-3xl md:text-4xl font-serif font-semibold mb-4 leading-[1.35]">{t("how.title")}</h2>
           <p className="text-muted-foreground max-w-xl mx-auto">{t("how.subtitle")}</p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -383,15 +373,10 @@ export default function LandingPage() {
           ].map(({ num, icon: Icon, titleKey, descKey }, idx) => (
             <div
               key={num}
-              className="relative p-6 rounded-xl border border-border bg-card hover:border-primary/40 transition-colors"
+              className="p-6 rounded-xl border border-border bg-card hover:border-foreground/20 transition-colors"
               data-testid={`how-step-${idx + 1}`}
             >
-              <span className="absolute top-4 end-4 text-4xl font-serif font-bold text-primary/20 leading-none select-none">
-                {num}
-              </span>
-              <div className="w-11 h-11 rounded-lg bg-primary/10 flex items-center justify-center mb-4">
-                <Icon className="w-5 h-5 text-primary" />
-              </div>
+              <Icon className="w-[18px] h-[18px] text-muted-foreground mb-4" />
               <h3 className="font-semibold mb-2">{t(titleKey)}</h3>
               <p className="text-sm text-muted-foreground leading-relaxed">{t(descKey)}</p>
             </div>
@@ -402,30 +387,30 @@ export default function LandingPage() {
       {/* Pricing */}
       <section id="pricing" className="bg-card border-y border-border py-20"><div className="max-w-6xl mx-auto px-6">
         <div className="text-center mb-14">
-          <h2 className="text-3xl md:text-4xl font-serif font-bold mb-4">{t("pricing.title")}</h2>
+          <h2 className="text-3xl md:text-4xl font-serif font-semibold mb-4 leading-[1.35]">{t("pricing.title")}</h2>
           <p className="text-muted-foreground">{t("pricing.subtitle")}</p>
         </div>
-        <div className="grid md:grid-cols-2 gap-8 max-w-3xl mx-auto">
+        <div className="grid md:grid-cols-2 gap-8 max-w-3xl mx-auto items-start">
           {plans.map((plan) => (
             <div
               key={plan.nameKey}
               className={`p-8 rounded-2xl border-2 flex flex-col ${
-                plan.highlighted ? "border-primary bg-primary/5" : "border-border bg-card"
+                plan.highlighted ? "border-primary bg-card" : "border-border bg-card"
               }`}
             >
               {plan.highlighted && (
                 <Badge className="self-start mb-4 bg-primary text-primary-foreground">{t("pricing.popular")}</Badge>
               )}
-              <h3 className="text-xl font-bold mb-1">{t(plan.nameKey)}</h3>
+              <h3 className="text-xl font-semibold mb-1">{t(plan.nameKey)}</h3>
               <p className="text-sm text-muted-foreground mb-4">{t(plan.descKey)}</p>
               <div className="flex items-baseline gap-1 mb-6">
-                <span className="text-4xl font-bold">{plan.price}</span>
+                <span className="text-4xl font-semibold tabular-nums"><bdi>{plan.price}</bdi></span>
                 <span className="text-muted-foreground">{plan.period}</span>
               </div>
-              <ul className="space-y-3 mb-8 flex-1">
+              <ul className="space-y-3 mb-8">
                 {plan.features.map((f) => (
                   <li key={f} className="flex items-center gap-2.5 text-sm">
-                    <CheckCircle className="w-4 h-4 text-primary shrink-0" />
+                    <CheckCircle className="w-4 h-4 text-muted-foreground shrink-0" />
                     {f}
                   </li>
                 ))}
@@ -458,7 +443,7 @@ export default function LandingPage() {
                   </dt>
                   <dd className="mt-1 text-muted-foreground leading-relaxed">{basic}</dd>
                 </div>
-                <div className="rounded-xl bg-primary/5 p-3">
+                <div className="rounded-xl bg-muted/40 p-3">
                   <dt className="flex flex-wrap items-baseline gap-x-1.5 font-semibold">
                     <bdi>Premium</bdi>
                     <span className="text-muted-foreground">{lang === "ar" ? "1,499 جنيهًا" : "EGP 1,499"}</span>
@@ -517,7 +502,7 @@ export default function LandingPage() {
 
       {/* FAQ */}
       <section id="faq" className="py-20 max-w-3xl mx-auto px-6">
-        <h2 className="text-3xl md:text-4xl font-serif font-bold mb-8 text-center">{lang === "ar" ? "أسئلة شائعة" : "Frequently asked questions"}</h2>
+        <h2 className="text-3xl md:text-4xl font-serif font-semibold mb-8 text-center leading-[1.35]">{lang === "ar" ? "أسئلة شائعة" : "Frequently asked questions"}</h2>
         <div className="space-y-3">
           {faqs.map((f, i) => (
             <details key={i} className="group rounded-xl border border-border bg-card px-5 py-4" data-testid={`faq-${i}`}>
@@ -532,9 +517,9 @@ export default function LandingPage() {
       </section>
 
       {/* CTA */}
-      <section className="bg-primary/10 border-t border-primary/20">
+      <section className="bg-muted/40 border-t border-border">
       <div className="py-24 max-w-6xl mx-auto px-6 text-center">
-        <h2 className="text-4xl md:text-5xl font-serif font-bold mb-6">
+        <h2 className="text-4xl md:text-5xl font-serif font-semibold mb-6 leading-[1.35]">
           {t("cta.title")}
         </h2>
         <p className="text-xl text-muted-foreground mb-10 max-w-xl mx-auto">
@@ -544,7 +529,7 @@ export default function LandingPage() {
           <Link href="/register">
             <Button size="lg" className="text-base px-10">
               {t("cta.btn1")}
-              <ArrowRight className="w-4 h-4 ms-2" />
+              <ArrowRight className="w-4 h-4 ms-2 rtl:-scale-x-100" />
             </Button>
           </Link>
           <a href={pilotHref} target="_blank" rel="noopener noreferrer">
